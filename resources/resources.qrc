@@ -1,0 +1,14 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="presets.json">../presets.json</file>
+        <file>initials.txt</file>
+        <file>en.json</file>
+        <file>pinyin-pro.LICENSE</file>
+        <file>icons/orbit.png</file>
+        <file>icons/clover.svg</file>
+        <file>icons/check.svg</file>
+        <file>icons/down.svg</file>
+        <file>icons/up.svg</file>
+        <file>themes/orbit.qss</file>
+    </qresource>
+</RCC>
