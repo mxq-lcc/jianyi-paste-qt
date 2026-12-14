@@ -25,6 +25,16 @@ pwsh -File .\scripts\build-portable.ps1 -QtRoot C:\Qt\6.5.3\msvc2019_64
 
 脚本生成 `build/release/bin/JianYiOrbitPaste.exe` 和 `build/JianYiOrbitPaste-版本号-windows-x64.zip`，生成压缩包前运行 CTest，并验证解压后能否启动。若开发版正在运行，可加 `-BuildName verify-release` 使用独立的 `build/verify-release/`，新的压缩包也会放在该目录。
 
+## 生成 Windows 安装版
+
+将 NSIS 3.13 的 `makensis.exe` 加入 PATH，或用 `-MakeNSIS` 指定其路径。先生成便携版，保留 ZIP 旁的同名 SHA-256 文件，再执行以下命令。
+
+```powershell
+pwsh -File .\scripts\build-installer.ps1 -Zip .\build\JianYiOrbitPaste-0.9.8-windows-x64.zip
+```
+
+脚本校验 ZIP，从程序读取版本号，在 ZIP 旁生成安装程序和校验文件。安装目录为 `%LOCALAPPDATA%\Programs\JianYiOrbitPaste`。安装前请从托盘退出旧版。卸载会保留应用数据目录中的词库、设置和复制记录。
+
 ## 手工编译与测试
 
 在已加载 x64 MSVC 环境的 PowerShell 终端中执行以下命令。

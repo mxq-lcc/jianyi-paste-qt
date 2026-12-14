@@ -4,21 +4,21 @@
 
 # 简一星环贴 · JianYi Paste Qt
 
-[**下载 Windows x64 便携版 v0.9.8**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.8/JianYiOrbitPaste-0.9.8-windows-x64.zip)　·　[所有版本](https://github.com/mxq-lcc/jianyi-paste-qt/releases)　·　[使用指南](docs/guide.md)　·　[English](README.en.md)　·　[反馈问题](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
+[**下载 Windows x64 安装版 v0.9.8**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.8/JianYiOrbitPaste-0.9.8-windows-x64-setup.exe)　·　[便携版 ZIP](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.8/JianYiOrbitPaste-0.9.8-windows-x64.zip)　·　[所有版本](https://github.com/mxq-lcc/jianyi-paste-qt/releases)　·　[使用指南](docs/guide.md)　·　[English](README.en.md)　·　[反馈问题](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
 
 刚复制的会议链接，被下一次复制的地址盖掉了？按 **Alt+V**，搜关键词就能再拿回来。每周都要写同一段通知？把它存成模板，按 **Alt+C**，下次只填变化的部分。
 
-简一星环贴是 Windows 10 / 11 x64 上的开源剪贴板管理器和常用语工具。用 Qt 6 和 C++20 开发，解压即用。日常搜索、模板和复制记录都能离线使用，无需注册。
+简一星环贴是 Windows 10 / 11 x64 上的开源剪贴板管理器和常用语工具。用 Qt 6 和 C++20 开发，提供安装版和便携版。日常搜索、模板和复制记录都能离线使用，无需注册。
 
 **v0.9.8 更新**　应用和系统托盘换上了新的星环图标。默认词库从 62 条精简为 9 条，分为「常用」「办公」「分析与开发」三类。
 
-**从 v0.9.7 升级**　从托盘退出旧版，将新版完整解压到新目录后运行。已有词库和复制记录会保留。想添加新版提示词，可在「预置词库」中选择「合并全部」，旧词条不会自动删除。
+**从 v0.9.7 升级**　从托盘退出旧版，运行新版安装程序，或将便携版完整解压到新目录后运行。已有词库和复制记录会保留。想添加新版提示词，可在「预置词库」中选择「合并全部」，旧词条不会自动删除。
 
 > **从 v0.9.6 升级**　请先从托盘退出旧版并备份数据目录。首次启动会将 `history.dat` 迁移到 SQLite，核验成功后移除旧文件。[升级与回退说明](docs/guide.md#从旧版升级)
 
 ## 先试一次
 
-1. 下载上方的 ZIP，**完整解压**到固定目录，双击 `JianYiOrbitPaste.exe`。请保留同目录 DLL 和插件文件夹。
+1. 安装版请双击文件名以 `-setup.exe` 结尾的安装程序，从开始菜单打开「简一星环贴」。使用便携版时，将 ZIP **完整解压**到固定目录，双击 `JianYiOrbitPaste.exe`。请保留同目录 DLL 和插件文件夹。
 2. 打开记事本，按 <kbd>Alt</kbd> + <kbd>C</kbd>，输入 `hyjy`，选中「会议纪要」后按 <kbd>Enter</kbd>。这个例子会粘贴一段整理会议纪要的提示词。
 3. 分别复制两段文字，按 <kbd>Alt</kbd> + <kbd>V</kbd>，输入第一段里的几个字。选中后回车，就能再次使用它。
 
