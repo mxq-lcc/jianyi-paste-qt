@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="base" x2=".45" y2="1">
+      <stop stop-color="#184663"/>
+      <stop offset=".52" stop-color="#0b203d"/>
+      <stop offset="1" stop-color="#080e26"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".4" y2="1">
+      <stop stop-color="#6eacbf"/>
+      <stop offset=".5" stop-color="#254462"/>
+      <stop offset="1" stop-color="#121e37"/>
+    </linearGradient>
+    <radialGradient id="planet" cx=".24" cy=".12" r=".95">
+      <stop stop-color="#cdfff6"/>
+      <stop offset=".27" stop-color="#50f7de"/>
+      <stop offset=".58" stop-color="#00c4cd"/>
+      <stop offset=".86" stop-color="#0873ce"/>
+      <stop offset="1" stop-color="#474ff3"/>
+    </radialGradient>
+    <linearGradient id="ring" x2="1" y2=".25">
+      <stop stop-color="#60dfff"/>
+      <stop offset=".38" stop-color="#f6ffff"/>
+      <stop offset=".78" stop-color="#fff"/>
+      <stop offset="1" stop-color="#a5f6ff"/>
+    </linearGradient>
+    <clipPath id="disc"><circle r="68"/></clipPath>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="59" fill="url(#base)" stroke="url(#edge)" stroke-width="3"/>
+  <g transform="translate(126 133) rotate(-32)">
+    <ellipse rx="105" ry="31" fill="none" stroke="#79ddfa" stroke-width="9"/>
+    <circle r="68" fill="url(#planet)"/>
+    <path clip-path="url(#disc)" fill="#071c49" opacity=".62"
+          d="M-78 11 Q0 41 78 11 V31 Q0 71 -78 31Z"/>
+    <path fill="url(#ring)" d="M-109.5 0 C-109.5 56 109.5 56 109.5 0 H100.5 C100.5 30 -100.5 30 -100.5 0Z"/>
+  </g>
+  <path transform="translate(180 45) scale(.88) translate(-184 -50)" fill="#f1ffff" d="M184 26 Q187 47 206 50 Q187 53 184 74 Q181 53 162 50 Q181 47 184 26Z"/>
+</svg>

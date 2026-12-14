@@ -11,7 +11,7 @@ A native Windows clipboard manager and snippet launcher built with Qt 6 and C++2
 ## Get started
 
 1. Extract the entire Windows 10 / 11 x64 ZIP and run `JianYiOrbitPaste.exe`. Keep the DLLs and plugin folders beside the executable.
-2. For English menus, open **偏好设置** in the sidebar, choose **English** under **语言（重启生效）**, quit from the tray and relaunch. The 62 bundled prompts are written in Chinese.
+2. For English menus, open **偏好设置** in the sidebar, choose **English** under **语言（重启生效）**, quit from the tray and relaunch. The 9 bundled prompts are written in Chinese.
 3. Open a text editor. Press **Alt+C**, type part of a snippet name or its contents and hit **Enter**. Chinese titles also support pinyin initials. Press **Alt+V** to search recent copies.
 4. The floating clover opens snippets from its top leaf, history from the bottom right and the AI assistant from the bottom left. Drag to move it. Right-click to hide it or quit.
 

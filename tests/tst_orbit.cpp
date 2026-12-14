@@ -553,7 +553,7 @@ void OrbitTests::windows()
     QTest::keyClick(&menu, Qt::Key_Escape);
     QTRY_VERIFY(!menu.isVisible());
     menu.openAt(0, ball.geometry());
-    search->setText("同意开干");
+    search->setText("总结要点");
     auto *grid = pages->currentWidget()->findChild<EntryList *>();
     QVERIFY(grid && grid->count() > 0);
     const QString value = grid->current().content;
