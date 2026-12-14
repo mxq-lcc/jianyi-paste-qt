@@ -1,10 +1,14 @@
 # JianYi Paste Qt
 
-[**Download v0.9.7 for Windows x64**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.7/JianYiOrbitPaste-0.9.7-windows-x64.zip) · [All releases](https://github.com/mxq-lcc/jianyi-paste-qt/releases) · [简体中文](README.md) · [Report an issue](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
+[**Download v0.9.8 for Windows x64**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.8/JianYiOrbitPaste-0.9.8-windows-x64.zip) · [All releases](https://github.com/mxq-lcc/jianyi-paste-qt/releases) · [简体中文](README.md) · [Report an issue](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
 
 A native Windows clipboard manager and snippet launcher built with Qt 6 and C++20. Press **Alt+C** to reuse a saved reply or **Alt+V** to find something you copied earlier. Search, templates and clipboard history work offline without an account.
 
 ![Quick menu showing the included Chinese prompt collection](docs/images/quick-menu.png)
+
+**New in v0.9.8** — The app and system tray now use a new orbit icon. We trimmed the default library from 62 prompts to [9 Chinese prompts](./presets.json) in three categories.
+
+**Upgrading from v0.9.7?** Quit from the tray and extract the new ZIP into a fresh folder. Your library and clipboard history are preserved. Choose **Presets → Merge all** to add the new prompts to your library. Existing entries stay in place.
 
 > **Upgrading from v0.9.6?** Quit from the tray and back up your data folder first. On startup, the app migrates `history.dat` to SQLite and removes the old file after verification.
 
@@ -34,7 +38,7 @@ History shows 50 items per page. Use PgUp and PgDn to move between pages. Search
 
 Large searches show progress. Changing the query or hiding the window cancels the previous search. The first search of older records may take longer while the app builds an encrypted cache for compressible long text. Removing the original records also removes their cached copies. The main window and floating clover adapt to the available screen area when you switch monitors.
 
-![Clipboard history with synthetic sample data](docs/images/20261214-0008-历史分页.png)
+![Clipboard history with synthetic sample data](docs/images/20261214-1005-历史分页.png)
 
 ## Privacy and network activity
 
