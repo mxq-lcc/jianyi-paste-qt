@@ -1,17 +1,26 @@
 #include "managers/orbitmanager.h"
 #include "managers/thememanager.h"
+#include "platform/desktop.h"
+#include "services/historyrepository.h"
+#include "services/historysearch.h"
 #include "widgets/entrylist.h"
 #include "widgets/pages/librarypage.h"
 #include "widgets/quickwindow.h"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDialog>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLineEdit>
+#include <QLabel>
 #include <QMimeData>
 #include <QSemaphore>
 #include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -19,6 +28,14 @@
 #include <QTimer>
 
 using namespace jy;
+
+static Entry readRecord(const ClipboardService &clips, int row)
+{
+    Entry entry = clips.items().value(row);
+    QString error;
+    if (!clips.resolve(entry, error)) QTest::qFail(qPrintable(error), __FILE__, __LINE__);
+    return entry;
+}
 
 class CopyTests final : public QObject {
     Q_OBJECT
@@ -61,6 +78,19 @@ private slots:
         QVERIFY(!ClipboardService::fromMime(&data, {{"recordImage", false}}).hasData());
         const auto captured = ClipboardService::fromMime(&data, {});
         QCOMPARE(ClipboardService::decode(captured.image), image);
+    }
+
+    void literalCopy()
+    {
+        QTemporaryDir dir;
+        OrbitManager manager(dir.path());
+        QString error;
+        QVERIFY(manager.load(error));
+        const auto entry = Entry::read({{"content", "{姓名} {日期} {剪贴板}"}, {"literal", true}});
+        QVERIFY(manager.save(entry));
+        QVERIFY(manager.library.load(error));
+        QVERIFY(manager.copy(manager.library.items().first(), {{"姓名", "测试"}}, true));
+        QCOMPARE(QApplication::clipboard()->text(), entry.content);
     }
 
     void templateAndFailure()
@@ -146,9 +176,9 @@ private slots:
         QCOMPARE(reopened.library.items().first().count, 1000);
 #ifdef Q_OS_WIN
         QCOMPARE(reopened.clipboard.items().size(), 500);
-        QCOMPARE(reopened.clipboard.items().first().content, "外部 999");
-        QCOMPARE(reopened.clipboard.items().last().content, "外部 500");
-        const auto encrypted = ConfigManager::read(dir.filePath("history.dat"), error);
+        QCOMPARE(readRecord(reopened.clipboard, 0).content, "外部 999");
+        QCOMPARE(readRecord(reopened.clipboard, 499).content, "外部 500");
+        const auto encrypted = ConfigManager::read(dir.filePath("history.db"), error);
         QVERIFY(!encrypted.isEmpty() && !encrypted.contains("外部 999"));
 #endif
     }
@@ -211,6 +241,448 @@ private slots:
     }
 
 #ifdef Q_OS_WIN
+    void pagingAndSearch()
+    {
+        QTemporaryDir dir;
+        OrbitManager manager(dir.path());
+        QString error;
+        QVERIFY(manager.load(error));
+        auto &clips = manager.clipboard;
+        clips.start();
+        auto *clip = QApplication::clipboard();
+        clips.pause(5);
+        clip->setText("暂停期间不要收录");
+        QVERIFY(clips.items().isEmpty());
+        clips.pause(0);
+        for (int i = 0; i < 123; ++i)
+            clip->setText(i == 0 ? QString("跨页查找") : QString("示例 %1").arg(i));
+        QVERIFY2(clips.load(error), qPrintable(error));
+        QCOMPARE(clips.items().size(), 123);
+        for (const auto &e : clips.items()) {
+            QCOMPARE(e.deferredKind, "text");
+            QVERIFY(e.content.isEmpty());
+        }
+        LibraryPage page(&manager, LibraryPage::History, true);
+        page.resize(760, 500);
+        page.show();
+        auto *grid = page.findChild<EntryList *>();
+        auto *search = page.findChild<QLineEdit *>("search");
+        QVERIFY(grid && search);
+        QCOMPARE(grid->count(), 50);
+        QCOMPARE(grid->current().content, "示例 122");
+        QTest::keyClick(search, Qt::Key_PageDown);
+        QCOMPARE(grid->current().content, "示例 72");
+        QTest::keyClick(search, Qt::Key_PageDown);
+        QCOMPARE(grid->count(), 23);
+        QTest::keyClick(search, Qt::Key_PageUp);
+        QCOMPARE(grid->count(), 50);
+        search->setText("示例");
+        search->setText("kycz");
+        QTRY_COMPARE(grid->count(), 1);
+        QCOMPARE(grid->current().content, "跨页查找");
+        search->setText("查找");
+        QTRY_COMPARE(grid->count(), 1);
+        page.copySelected();
+        QCOMPARE(clip->text(), "跨页查找");
+        search->clear();
+        clip->setText("跨页查找");
+        QCOMPARE(clips.items().size(), 123);
+        QCOMPARE(clips.items().first().count, 2);
+    }
+
+    void searchWithUnreadableRows()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        OrbitManager manager(dir.path());
+        QString error;
+        QVERIFY(manager.load(error));
+        auto &clips = manager.clipboard;
+        clips.start();
+        for (int i = 0; i < 111; ++i) QApplication::clipboard()->setText(QString("记录-%1").arg(i));
+        QVERIFY(clips.load(error));
+        const auto dbName = Entry::newId();
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", dbName);
+            db.setDatabaseName(clips.database());
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.prepare("UPDATE contents SET payload=? WHERE id=?"));
+            q.addBindValue(QByteArray("damaged"));
+            q.addBindValue(clips.items().at(3).id);
+            QVERIFY(q.exec());
+            QCOMPARE(q.numRowsAffected(), 1);
+            QVERIFY(q.prepare("DELETE FROM contents WHERE id=?"));
+            q.addBindValue(clips.items().at(57).id);
+            QVERIFY(q.exec());
+            QCOMPARE(q.numRowsAffected(), 1);
+        }
+        QSqlDatabase::removeDatabase(dbName);
+        QVERIFY(clips.load(error));
+        auto broken = clips.items().at(3);
+        QVERIFY(!clips.resolve(broken, error));
+        QVERIFY(!error.isEmpty());
+        HistorySearch index;
+        for (const QString query : {"jl", "记录"}) {
+            const auto result = index.find(clips.database(), clips.items(), query, {}, 0);
+            QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+            QCOMPARE(result.skipped, 2);
+            QCOMPARE(result.items.size(), 109);
+        }
+        HistorySearch unavailable;
+        const auto failure = unavailable.find(dir.filePath("missing.db"), clips.items(), "记录", {}, 0);
+        QVERIFY(!failure.error.isEmpty() && failure.items.isEmpty());
+        LibraryPage page(&manager, LibraryPage::History, true);
+        page.show();
+        auto *list = page.findChild<EntryList *>();
+        auto *search = page.findChild<QLineEdit *>("search");
+        QVERIFY(list && search);
+        QCOMPARE(list->count(), 49);
+        search->setText("记录-0");
+        QTRY_COMPARE(list->count(), 1);
+        QCOMPARE(list->current().content, "记录-0");
+        bool reported = false;
+        for (auto *label : page.findChildren<QLabel *>()) reported |= label->text().contains("跳过 2 条");
+        QVERIFY(reported);
+        QCOMPARE(clips.items().size(), 111);
+    }
+
+    void longHistoryAcceleration()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file = dir.filePath("长 文本 #1.db");
+        Entries rows;
+        QString error;
+        QByteArray revision;
+        for (int i = 0; i < 72; ++i) {
+            auto text = QString(36000, QChar(0x4e00)) + "测试样本-" + QString::number(i);
+            if (i == 70) text.replace(27000, 8, QStringLiteral("测试目标🌱Ab"));
+            auto entry = Entry::read({{"text", text}}, true);
+            entry.indexHistory();
+            rows << entry;
+        }
+        const auto saved = HistoryRepository::save(file, rows, {});
+        QVERIFY2(saved.error.isEmpty(), qPrintable(saved.error));
+        Entries catalog;
+        QVERIFY(HistoryRepository::load(file, catalog, revision, error));
+        QCOMPARE(catalog.size(), rows.size());
+        const auto name = Entry::newId();
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(file);
+            QVERIFY(db.open());
+            QSqlQuery sql(db);
+            auto copies = [&]() -> int {
+                if (!sql.exec("SELECT count(*) FROM compact_text") || !sql.next()) return -1;
+                const int count = sql.value(0).toInt();
+                sql.finish();
+                return count;
+            };
+            QCOMPARE(copies(), 72);
+            QVERIFY(sql.exec("DROP TABLE compact_text"));
+            // 旧库正在被另一个写入者使用时只读搜索，不等待写锁或丢失结果。
+            QVERIFY(sql.exec("BEGIN IMMEDIATE"));
+            HistorySearch busy;
+            auto reading = busy.find(file, catalog, "样本-71", {}, 0);
+            QVERIFY(sql.exec("ROLLBACK"));
+            QVERIFY(reading.error.isEmpty());
+            QCOMPARE(reading.items.size(), 1);
+            QVERIFY(!db.tables().contains("compact_text"));
+            HistorySearch search;
+            qsizetype seen = 0;
+            auto cancelled = search.find(file, catalog, "测试", {}, 0, [&](qsizetype n) {
+                seen = n;
+                ++search.generation;
+            });
+            QVERIFY(seen > 0 && seen < catalog.size());
+            QVERIFY(cancelled.items.isEmpty());
+            auto match = search.find(file, catalog, "样本-71", "text", 1);
+            QVERIFY2(match.error.isEmpty(), qPrintable(match.error));
+            QCOMPARE(match.items.size(), 1);
+            QCOMPARE(match.items.first().id, rows.last().id);
+            QCOMPARE(copies(), 72);
+            const auto emoji = search.find(file, catalog, "测试目标🌱aB", {}, 1);
+            QCOMPARE(emoji.items.size(), 1);
+            QCOMPARE(emoji.items.first().id, rows[70].id);
+            for (int i = 0; i < 2; ++i) {
+                const auto pinyin = search.find(file, catalog, "csyb", {}, 1);
+                QCOMPARE(pinyin.items.size(), 72);
+                QCOMPARE(pinyin.skipped, 0);
+            }
+            Entries reopened;
+            QByteArray current;
+            QVERIFY(HistoryRepository::load(file, reopened, current, error));
+            QCOMPARE(current, revision);
+            QVERIFY(sql.exec("UPDATE compact_text SET payload=x'00' WHERE rowid=(SELECT min(rowid) FROM compact_text)"));
+            QVERIFY(HistoryRepository::hydrate(file, reopened, error));
+            for (int i = 0; i < rows.size(); ++i) QCOMPARE(reopened[i].content, rows[i].content);
+            QVERIFY(sql.prepare("UPDATE contents SET payload=x'00' WHERE id=?"));
+            sql.addBindValue(rows[5].id);
+            QVERIFY(sql.exec());
+            HistorySearch fresh;
+            auto damaged = fresh.find(file, catalog, "测试", {}, 0);
+            QVERIFY(damaged.error.isEmpty());
+            QCOMPARE(damaged.items.size(), 71);
+            QCOMPARE(damaged.skipped, 1);
+            QVERIFY(HistoryRepository::save(file, {}, revision).error.isEmpty());
+            QCOMPARE(copies(), 0);
+        }
+        QSqlDatabase::removeDatabase(name);
+    }
+
+    void enterDuringSearch()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        OrbitManager manager(dir.path());
+        QString error;
+        QVERIFY(manager.load(error));
+        auto &clips = manager.clipboard;
+        clips.start();
+        for (int i = 0; i < 101; ++i) QApplication::clipboard()->setText(QString("内容-%1").arg(i));
+        QVERIFY(clips.load(error));
+        clips.pause(5);
+        auto *clip = QApplication::clipboard();
+        clip->setText("无关内容");
+        LibraryPage page(&manager, LibraryPage::History, true);
+        page.show();
+        page.activateWindow();
+        page.focusSearch();
+        auto *list = page.findChild<EntryList *>();
+        auto *search = page.findChild<QLineEdit *>("search");
+        QVERIFY(list && search);
+        QTRY_VERIFY(search->hasFocus());
+        QSignalSpy picked(&page, &LibraryPage::picked);
+        auto enter = [&](const QString &query) {
+            search->setText(query);
+            QTest::keyClick(search, Qt::Key_Return);
+        };
+        enter("内容-81");
+        QTest::keyClick(search, Qt::Key_Return);
+        QTRY_COMPARE(picked.count(), 1);
+        QCOMPARE(clip->text(), "内容-81");
+        enter("内容-82");
+        search->setText("内容-83");
+        QTRY_COMPARE(list->current().content, "内容-83");
+        enter("内容-84");
+        QTest::keyClick(search, Qt::Key_Escape);
+        QTRY_COMPARE(list->current().content, "内容-84");
+        enter("内容-85");
+        list->setFocus();
+        QTRY_COMPARE(list->current().content, "内容-85");
+        page.focusSearch();
+        QTRY_VERIFY(search->hasFocus());
+        enter("不存在的关键词");
+        QTRY_VERIFY([&] {
+            for (auto *label : page.findChildren<QLabel *>())
+                if (label->text().startsWith("0 条")) return true;
+            return false;
+        }());
+        QCOMPARE(picked.count(), 1);
+        QCOMPARE(clip->text(), "内容-81");
+        enter("内容-87");
+        QTRY_COMPARE(picked.count(), 2);
+        QCOMPARE(clip->text(), "内容-87");
+        enter("内容-86");
+        page.hide();
+        QTest::qWait(60);
+        QCOMPARE(picked.count(), 2);
+        QCOMPARE(clip->text(), "内容-87");
+        page.show();
+        QTRY_COMPARE(list->current().content, "内容-86");
+        QCOMPARE(picked.count(), 2);
+        QCOMPARE(clip->text(), "内容-87");
+    }
+
+    void retentionAndLongText()
+    {
+        Entry pinned, old, recent, larger;
+        pinned.pinned = true;
+        pinned.bytes = 200000;
+        old.updated = pinned.updated = QDateTime::currentDateTimeUtc().addDays(-10).toString(Qt::ISODateWithMs);
+        recent.updated = larger.updated = Entry::timestamp();
+        recent.bytes = 600000;
+        larger.bytes = 400000;
+        old.bytes = 1000;
+        const Entries all{recent, larger, old, pinned};
+        QCOMPARE(ClipboardService::retained(all, {}).size(), 4);
+        QCOMPARE(ClipboardService::retained(all, {{"historyDays", 7}}).size(), 3);
+        const auto keep = ClipboardService::retained(all, {{"historyDays", 7}, {"historyMiB", 1}});
+        QCOMPARE(keep.size(), 2);
+        QCOMPARE(keep.first().bytes, recent.bytes);
+        QVERIFY(keep.last().pinned);
+
+        QTemporaryDir dir;
+        OrbitManager manager(dir.path());
+        QString error;
+        QVERIFY(manager.load(error));
+        auto &clips = manager.clipboard;
+        clips.start();
+        const QString prefix(100000, 'x');
+        auto *clip = QApplication::clipboard();
+        clip->setText(prefix + "A");
+        clip->setText(prefix + "B");
+        QVERIFY(clips.load(error));
+        QCOMPARE(clips.items().size(), 2);
+        QCOMPARE(clips.items().first().truncatedFrom, 100001);
+        QCOMPARE(readRecord(clips, 0).content, prefix);
+        clip->setText(prefix + "A");
+        QCOMPARE(clips.items().size(), 2);
+        QCOMPARE(clips.items().first().count, 2);
+        QVERIFY(clips.pin(clips.items().first().id, error));
+        QVERIFY(manager.update({{"historyMiB", 1}}));
+        for (int i = 0; i < 10; ++i) clip->setText(prefix + QString::number(i));
+        QVERIFY(clips.load(error));
+        QVERIFY(clips.usage() <= 1048576);
+        QCOMPARE(clips.items().size(), 5);
+        QVERIFY(clips.items().last().pinned);
+    }
+
+    void upgradeSqlite()
+    {
+        QTemporaryDir dir;
+        ConfigManager config(dir.path());
+        ClipboardService service(&config);
+        QString error;
+        QVERIFY(service.load(error));
+        service.start();
+        QImage image(80, 40, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QApplication::clipboard()->setImage(image);
+        QVERIFY(service.flush(error));
+        const auto name = Entry::newId();
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(service.database());
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("ALTER TABLE state DROP COLUMN catalog"));
+            QVERIFY(q.exec("PRAGMA user_version=1"));
+        }
+        QSqlDatabase::removeDatabase(name);
+        QVERIFY2(service.load(error), qPrintable(error));
+        QVERIFY(service.load(error));
+        QCOMPARE(service.items().first().kind(), "image");
+        QVERIFY(service.items().first().image.isEmpty());
+        QCOMPARE(readRecord(service, 0).image, ClipboardService::encode(image));
+        QApplication::clipboard()->setImage(image);
+        QCOMPARE(service.items().size(), 1);
+        QCOMPARE(service.items().first().count, 2);
+    }
+
+    void migrateHistory()
+    {
+        QTemporaryDir dir;
+        ConfigManager config(dir.path());
+        QString error;
+        const auto old = config.path("history.dat");
+        const auto file = config.path("history.db");
+        Entry text = Entry::read({{"text", "private-content-123"}, {"pinned", true}, {"count", 42}}, true);
+        Entry files = Entry::read({{"files", QJsonArray{"C:/private-file-123", "D:/示例.txt"}}}, true);
+        QImage img(64, 48, QImage::Format_RGB32);
+        img.fill(Qt::cyan);
+        Entry image = Entry::read({{"image", ClipboardService::encode(img)}}, true);
+        const QJsonArray seed{text.json(true), image.json(true), files.json(true)};
+        const auto bytes = Desktop::protect(QJsonDocument(seed).toJson(), false, error);
+        QVERIFY(!bytes.isEmpty());
+        QVERIFY(ConfigManager::write(old, bytes, error));
+        ClipboardService service(&config);
+        QVERIFY2(service.load(error), qPrintable(error));
+        QVERIFY(!QFile::exists(old));
+        const auto data = ConfigManager::read(file, error);
+        QVERIFY(data.startsWith("SQLite format 3"));
+        QVERIFY(!data.contains("private-content-123") && !data.contains("private-file-123"));
+        QVERIFY(!data.contains(image.image.toLatin1()) && !data.contains(QByteArray::fromHex("89504e470d0a1a0a")));
+        // 模拟事务提交后尚未清理旧文件就退出。
+        QVERIFY(ConfigManager::write(old, bytes, error));
+        QVERIFY(service.load(error));
+        QCOMPARE(service.items().size(), seed.size());
+        for (int i = 0; i < seed.size(); ++i) QCOMPARE(readRecord(service, i).json(true), seed.at(i).toObject());
+        QVERIFY(!QFile::exists(old));
+
+        const auto name = Entry::newId();
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(file);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            // 旧内容不能在置顶、重复收录或新增时被改写。
+            QVERIFY(q.exec("CREATE TRIGGER keep_payload BEFORE UPDATE ON contents "
+                           "BEGIN SELECT RAISE(ABORT,'unexpected rewrite'); END"));
+            QVERIFY(q.exec("CREATE TRIGGER keep_rows BEFORE DELETE ON contents "
+                           "BEGIN SELECT RAISE(ABORT,'unexpected delete'); END"));
+            QVERIFY(service.pin(image.id, error));
+            service.start();
+            QApplication::clipboard()->setText("新增");
+            QApplication::clipboard()->setText(text.content);
+            QVERIFY(service.load(error));
+            QCOMPARE(service.items().size(), 4);
+            QCOMPARE(service.items()[0].count, 43);
+            QCOMPARE(readRecord(service, 1).content, "新增");
+            QCOMPARE(readRecord(service, 2).image, image.image);
+            QVERIFY(service.items()[2].pinned);
+            QVERIFY(!service.clear(error));
+            QCOMPARE(service.items().size(), 4);
+            QVERIFY(q.exec("DROP TRIGGER keep_rows"));
+            QVERIFY(service.clear(error));
+            QVERIFY(q.exec("SELECT (SELECT count(*) FROM contents), (SELECT count(*) FROM history)"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toInt(), 0);
+            QCOMPARE(q.value(1).toInt(), 0);
+        }
+        QSqlDatabase::removeDatabase(name);
+        QVERIFY(service.load(error));
+        QVERIFY(service.items().isEmpty());
+    }
+
+    void failedMigration()
+    {
+        QTemporaryDir dir;
+        ConfigManager config(dir.path());
+        const auto old = config.path("history.dat");
+        const auto file = config.path("history.db");
+        QString error;
+        ClipboardService service(&config);
+        QVERIFY(ConfigManager::write(old, "damaged", error));
+        QVERIFY(!service.load(error));
+        QVERIFY(!service.clear(error));
+        QCOMPARE(ConfigManager::read(old, error), "damaged");
+        QVERIFY(!QFile::exists(file));
+        const auto row = Entry::read({{"text", "重复 ID"}}, true).json(true);
+        const auto bytes = Desktop::protect(QJsonDocument(QJsonArray{row, row}).toJson(), false, error);
+        QVERIFY(ConfigManager::write(old, bytes, error));
+        QVERIFY(!service.load(error));
+        QCOMPARE(ConfigManager::read(old, error), bytes);
+        QVERIFY(!service.clear(error));
+        const auto valid = Desktop::protect(QJsonDocument(QJsonArray{row}).toJson(), false, error);
+        QVERIFY(ConfigManager::write(old, valid, error));
+        QVERIFY2(service.load(error), qPrintable(error));
+        QCOMPARE(service.items().size(), 1);
+        QVERIFY(service.clear(error));
+        QVERIFY(ConfigManager::write(old, valid, error));
+        QVERIFY(!service.load(error));
+        QCOMPARE(ConfigManager::read(old, error), valid);
+        QVERIFY(service.items().isEmpty());
+    }
+
+    void staleHistory()
+    {
+        QTemporaryDir dir;
+        ConfigManager config(dir.path());
+        QString error;
+        ClipboardService first(&config), second(&config);
+        QVERIFY(first.load(error));
+        first.start();
+        QApplication::clipboard()->setText("不被旧快照覆盖");
+        QVERIFY(first.flush(error));
+        QVERIFY(second.load(error));
+        QVERIFY(first.pin(first.items().first().id, error));
+        QVERIFY(!second.clear(error));
+        QVERIFY(second.load(error));
+        QVERIFY(second.items().first().pinned);
+    }
+
     void protectedHistory()
     {
         QTemporaryDir dir;
@@ -219,16 +691,16 @@ private slots:
         QVERIFY(manager.load(error));
         manager.clipboard.start();
         QSignalSpy failed(&manager, &OrbitManager::failed);
-        const auto file = dir.filePath("history.dat");
+        const auto file = dir.filePath("history.db");
         // 用同名文件夹模拟不可写，恢复路径后重试同一快照。
-        QVERIFY(QDir(dir.path()).mkdir("history.dat"));
+        QVERIFY(QDir(dir.path()).mkdir("history.db"));
         QApplication::clipboard()->setText("等待存储");
         QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 3000);
         QVERIFY(!manager.clipboard.load(error));
-        QCOMPARE(manager.clipboard.items().first().content, "等待存储");
-        QVERIFY(QDir(dir.path()).rename("history.dat", "busy"));
+        QCOMPARE(readRecord(manager.clipboard, 0).content, "等待存储");
+        QVERIFY(QDir(dir.path()).rename("history.db", "busy"));
         QVERIFY(manager.clipboard.load(error));
-        QCOMPARE(manager.clipboard.items().first().content, "等待存储");
+        QCOMPARE(readRecord(manager.clipboard, 0).content, "等待存储");
 
         QVERIFY(ConfigManager::write(file, "damaged", error));
         QVERIFY(!manager.clipboard.load(error));
@@ -446,7 +918,7 @@ private slots:
 #ifdef Q_OS_WIN
             ClipboardService history(&manager.config);
             if (!history.load(error) || history.items().isEmpty()
-                || history.items().first().content != "外部输入") return false;
+                || readRecord(history, 0).content != "外部输入") return false;
 #endif
             return true;
         };

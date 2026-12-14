@@ -3,6 +3,7 @@
 #include "widgets/pages/aipage.h"
 #include "widgets/pages/librarypage.h"
 #include "widgets/ui.h"
+#include "widgets/workarea.h"
 
 #include <QApplication>
 #include <QMouseEvent>
@@ -85,9 +86,7 @@ QPoint QuickWindow::position(const QRect &anchor, const QSize &size, const QRect
 {
     int x = anchor.right() + 12;
     if (x + size.width() > available.right()) x = anchor.left() - size.width() - 12;
-    const int maxX = qMax(available.left(), available.right() - size.width() + 1);
-    const int maxY = qMax(available.top(), available.bottom() - size.height() + 1);
-    return {qBound(available.left(), x, maxX), qBound(available.top(), anchor.top(), maxY)};
+    return ui::boundedPosition(available, size, {x, anchor.top()});
 }
 
 void QuickWindow::openAt(int target, const QRect &anchor)

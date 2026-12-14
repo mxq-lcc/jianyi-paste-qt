@@ -1,10 +1,12 @@
 # JianYi Paste Qt
 
-[**Download for Windows x64**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.6/JianYiOrbitPaste-0.9.6-windows-x64.zip) · [All releases](https://github.com/mxq-lcc/jianyi-paste-qt/releases) · [简体中文](README.md) · [Report an issue](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
+[**Download v0.9.7 for Windows x64**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.7/JianYiOrbitPaste-0.9.7-windows-x64.zip) · [All releases](https://github.com/mxq-lcc/jianyi-paste-qt/releases) · [简体中文](README.md) · [Report an issue](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
 
 A native Windows clipboard manager and snippet launcher built with Qt 6 and C++20. Press **Alt+C** to reuse a saved reply or **Alt+V** to find something you copied earlier. Search, templates and clipboard history work offline without an account.
 
 ![Quick menu showing the included Chinese prompt collection](docs/images/quick-menu.png)
+
+> **Upgrading from v0.9.6?** Quit from the tray and back up your data folder first. On startup, the app migrates `history.dat` to SQLite and removes the old file after verification.
 
 ## Get started
 
@@ -28,18 +30,23 @@ Create a snippet such as `Hi {Name}, I received {Project} on {日期}. I will fo
 
 History groups duplicate copies. Pin important entries, turn a temporary copy into a snippet or save an image for reuse. Files are stored as paths and must still exist. Import JSON, XLSX, CSV or Espanso YAML. Use JSON for a full snippet backup including images.
 
-![Clipboard history with synthetic sample data](docs/images/history.png)
+History shows 50 items per page. Use PgUp and PgDn to move between pages. Search covers all pages. The tray menu can pause recording. Optional size and age limits preserve pinned items.
+
+Large searches show progress. Changing the query or hiding the window cancels the previous search. The first search of older records may take longer while the app builds an encrypted cache for compressible long text. Removing the original records also removes their cached copies. The main window and floating clover adapt to the available screen area when you switch monitors.
+
+![Clipboard history with synthetic sample data](docs/images/20261214-0008-历史分页.png)
 
 ## Privacy and network activity
 
 - Text, image and file-path capture are enabled by default. Turn off sensitive categories in Preferences and clear existing history separately.
-- The default folder is `%APPDATA%\JianYi\JianYiOrbitPaste\`. Windows DPAPI protects clipboard history and saved API credentials for the current user. Snippets and exported backups are plain text.
+- If you used the first SQLite preview, quit and back up `history.db` before upgrading. This build adds an encrypted catalog. The earlier preview cannot read the updated database.
+- The default folder is `%APPDATA%\JianYi\JianYiOrbitPaste\`. Local SQLite history uses Windows DPAPI for text, images and file paths. Saved API keys also use DPAPI. Metadata such as last capture time, counts and pins, snippets and exported backups are plain text. Back up `history.dat` before upgrading if you might roll back. The app removes it after verifying and committing the migration to `history.db`.
 - Refreshing presets and checking releases contact GitHub. The startup update check is off by default.
 - AI is optional and disabled by default. Bring your own compatible endpoint, model and key. Analyzing and generating send the supplied text to that provider. The current generation prompt requests Simplified Chinese output.
 
 ## Build
 
-Install Qt 6.5+ with Widgets, Network, Concurrent, Svg and Test, MSVC 2022 x64, a Windows SDK, CMake 3.25+, Ninja and PowerShell 7. Run the following command in the repository root, changing the Qt path as needed.
+Install Qt 6.5+ with Widgets, Network, Concurrent, SQL, the SQLite driver, Svg and Test, MSVC 2022 x64, a Windows SDK, CMake 3.25+, Ninja and PowerShell 7. Run the following command in the repository root, changing the Qt path as needed.
 
 ```powershell
 pwsh -File .\scripts\build-portable.ps1 -QtRoot C:\Qt\6.5.3\msvc2019_64

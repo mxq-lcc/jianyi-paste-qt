@@ -13,6 +13,13 @@ struct Entry {
     int count = 0;
     int order = -1;
     bool pinned = false;
+    bool literal = false;
+    // 历史索引不含正文。deferredKind 非空时需先从数据库读取正文。
+    QString deferredKind;
+    QByteArray fingerprint;
+    qint64 bytes = 0, truncatedFrom = 0;
+    void indexHistory();
+    void releasePayload();
 
     QString kind() const;
     QString preview() const;

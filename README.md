@@ -4,11 +4,13 @@
 
 # 简一星环贴 · JianYi Paste Qt
 
-[**下载 Windows x64 便携版**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.6/JianYiOrbitPaste-0.9.6-windows-x64.zip)　·　[所有版本](https://github.com/mxq-lcc/jianyi-paste-qt/releases)　·　[使用指南](docs/guide.md)　·　[English](README.en.md)　·　[反馈问题](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
+[**下载 Windows x64 便携版 v0.9.7**](https://github.com/mxq-lcc/jianyi-paste-qt/releases/download/v0.9.7/JianYiOrbitPaste-0.9.7-windows-x64.zip)　·　[所有版本](https://github.com/mxq-lcc/jianyi-paste-qt/releases)　·　[使用指南](docs/guide.md)　·　[English](README.en.md)　·　[反馈问题](https://github.com/mxq-lcc/jianyi-paste-qt/issues)
 
 刚复制的会议链接，被下一次复制的地址盖掉了？按 **Alt+V**，搜关键词就能再拿回来。每周都要写同一段通知？把它存成模板，按 **Alt+C**，下次只填变化的部分。
 
 简一星环贴是 Windows 10 / 11 x64 上的开源剪贴板管理器和常用语工具。用 Qt 6 和 C++20 开发，解压即用。日常搜索、模板和复制记录都能离线使用，无需注册。
+
+> **从 v0.9.6 升级**　请先从托盘退出旧版并备份数据目录。首次启动会将 `history.dat` 迁移到 SQLite，核验成功后移除旧文件。[升级与回退说明](docs/guide.md#从旧版升级)
 
 ## 先试一次
 
@@ -48,7 +50,9 @@
 
 看到常用回复，右键选「存为词条」。图片可以直接保存为图片词条。复制记录里的文件只保存路径，原文件移动或删除后无法再复制原文件。
 
-![复制记录示例，包含置顶文本、文件组和图片](docs/images/history.png)
+复制记录每页 50 条，搜索覆盖所有页。按 PgUp 或 PgDn 翻页。托盘可暂停收录，偏好设置中可以限制内容容量和保留天数，置顶记录始终保留。
+
+![复制记录示例，包含置顶文本、文件组和图片](docs/images/20261214-0008-历史分页.png)
 
 ### 可选的 AI 判断
 
@@ -69,8 +73,8 @@ AI 默认关闭。主动使用时，原文会发给你选择的模型服务，�
 
 ## 数据、备份与迁移
 
-- Windows 当前账户通过 DPAPI 加密本地复制记录和已保存的模型密钥。词库和导出的备份是明文，请妥善保管。
-- 「导入导出」支持 JSON、Excel、CSV 和 Espanso YAML 导入。完整词库备份选 JSON，导出文本表格选 Excel。
+- 本地复制记录使用 SQLite，正文、图片、文件路径和已保存的模型密钥通过 Windows 当前账户的 DPAPI 加密。最近收录时间、次数和置顶等元数据、词库与导出的备份是明文。升级前请查看[旧版历史迁移说明](docs/guide.md#从旧版升级)。
+- 「导入导出」支持 JSON、Excel、CSV 和 Espanso YAML 导入。完整词库备份选 JSON，导出文本表格选 Excel。「恢复 JSON 备份」保留 ID、排序和使用次数，并在替换前备份当前词库。
 - 已有简一星环贴用户可导入旧版 JSON。使用同步盘时只切换词库目录，复制记录与密钥留在本机。请避免多台电脑同时编辑。
 - 管理窗口关闭后会驻留托盘。升级前从托盘退出，解压新版本后启动。更多细节见[使用指南](docs/guide.md)。
 

@@ -10,6 +10,7 @@
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QKeySequenceEdit>
+#include <QMessageBox>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTimer>
@@ -43,7 +44,12 @@ SettingsPage::SettingsPage(OrbitManager *manager)
         control->setRange(min, max);
         control->setValue(manager->config.get(key).toInt(fallback));
         control->setKeyboardTracking(false);
-        connect(control, &QSpinBox::valueChanged, control, [manager, key](int n) { manager->update({{key, n}}); });
+        connect(control, &QSpinBox::valueChanged, control, [manager, key, control, fallback](int n) {
+            if (!manager->update({{key, n}})) {
+                QSignalBlocker block(control);
+                control->setValue(manager->config.get(key).toInt(fallback));
+            }
+        });
         return control;
     };
     auto *general = ui::panel(body, tr("界面与启动"));
@@ -55,11 +61,17 @@ SettingsPage::SettingsPage(OrbitManager *manager)
     const QStringList themes{"light", "dark", "auto"};
     theme->addItems({tr("浅色"), tr("深色"), tr("跟随系统")});
     theme->setCurrentIndex(int(themes.indexOf(manager->config.get("theme").toString("light"))));
-    connect(theme, &QComboBox::activated, this, [manager, themes](int i) { manager->update({{"theme", themes[i]}}); });
+    connect(theme, &QComboBox::activated, this, [manager, themes, theme](int i) {
+        if (!manager->update({{"theme", themes[i]}}))
+            theme->setCurrentIndex(int(themes.indexOf(manager->config.get("theme").toString("light"))));
+    });
     auto *lang = new QComboBox;
     lang->addItems({tr("简体中文"), "English"});
     lang->setCurrentIndex(manager->config.get("language") == "en" ? 1 : 0);
-    connect(lang, &QComboBox::activated, this, [manager](int i) { manager->update({{"language", i ? "en" : "zh"}}); });
+    connect(lang, &QComboBox::activated, this, [manager, lang](int i) {
+        if (!manager->update({{"language", i ? "en" : "zh"}}))
+            lang->setCurrentIndex(manager->config.get("language") == "en" ? 1 : 0);
+    });
     options->addWidget(ui::label(tr("主题")), 0, 0);
     options->addWidget(theme, 0, 1);
     options->addWidget(ui::label(tr("语言（重启生效）")), 0, 2);
@@ -70,11 +82,12 @@ SettingsPage::SettingsPage(OrbitManager *manager)
     auto *run = new QCheckBox(tr("登录 Windows 时启动"));
     run->setEnabled(AutoStart::isSupported());
     run->setChecked(AutoStart::isEnabled());
+    if (AutoStart::needsRepair()) run->setText(tr("登录启动路径已变更，勾选修复"));
     connect(run, &QCheckBox::clicked, this, [manager, run](bool enabled) {
         if (!AutoStart::setEnabled(enabled)) {
             run->setChecked(!enabled);
             emit manager->failed(tr("无法更改开机启动设置。"));
-        }
+        } else run->setText(tr("登录 Windows 时启动"));
     });
     options->addWidget(run, 2, 0, 1, 2);
     options->addWidget(connectCheck("minimized", tr("启动时收起管理窗口"), false), 2, 2, 1, 2);
@@ -95,7 +108,12 @@ SettingsPage::SettingsPage(OrbitManager *manager)
     opacity->setValue(qRound(manager->config.get("opacity").toDouble(0.92) * 100));
     opacity->setSuffix("%");
     opacity->setKeyboardTracking(false);
-    connect(opacity, &QSpinBox::valueChanged, this, [manager](int n) { manager->update({{"opacity", n / 100.0}}); });
+    connect(opacity, &QSpinBox::valueChanged, this, [manager, opacity](int n) {
+        if (!manager->update({{"opacity", n / 100.0}})) {
+            QSignalBlocker block(opacity);
+            opacity->setValue(qRound(manager->config.get("opacity").toDouble(0.92) * 100));
+        }
+    });
     ballRow->addWidget(ui::label(tr("不透明度")));
     ballRow->addWidget(opacity, 1);
     ball->addLayout(ballRow);
@@ -118,9 +136,9 @@ SettingsPage::SettingsPage(OrbitManager *manager)
         else if (!path.isEmpty()) emit manager->failed(tr("图片无法读取。"));
         skin->setCurrentIndex(manager->config.get("skin").toInt());
     });
-    connect(skin, &QComboBox::activated, this, [manager, browse](int index) {
+    connect(skin, &QComboBox::activated, this, [manager, browse, skin](int index) {
         if (index == 5 && manager->config.get("customIcon").toString().isEmpty()) browse->click();
-        else manager->update({{"skin", index}});
+        else if (!manager->update({{"skin", index}})) skin->setCurrentIndex(manager->config.get("skin").toInt());
     });
     connect(reset, &QPushButton::clicked, this, [manager] {
         if (manager->update({{"ballX", QJsonValue()}, {"ballY", QJsonValue()}, {"showBall", true}}))
@@ -155,7 +173,11 @@ SettingsPage::SettingsPage(OrbitManager *manager)
         }
         emit manager->hotkeysRequested(a, b);
     });
-    connect(manager, &OrbitManager::hotkeyStatus, info, &QLabel::setText);
+    connect(manager, &OrbitManager::hotkeyStatus, info, [=](const QString &message) {
+        first->setKeySequence(QKeySequence(manager->config.get("menuHotkey").toString("Alt+C")));
+        second->setKeySequence(QKeySequence(manager->config.get("historyHotkey").toString("Alt+V")));
+        info->setText(message);
+    });
 
     auto *record = ui::panel(body, tr("复制记录"));
     auto *types = new QHBoxLayout;
@@ -169,6 +191,58 @@ SettingsPage::SettingsPage(OrbitManager *manager)
     auto *note = ui::label(tr("分别设置保留条数。记录可能包含敏感内容，Windows 使用当前账户加密保存。关闭收录后，已有记录可在复制记录页清空。"), "muted");
     note->setWordWrap(true);
     record->addWidget(note);
+
+    auto *limits = new QHBoxLayout;
+    auto *capacity = new QSpinBox;
+    auto *days = new QSpinBox;
+    capacity->setObjectName("historyMiB");
+    days->setObjectName("historyDays");
+    capacity->setRange(0, 102400);
+    days->setRange(0, 3650);
+    capacity->setSuffix(" MiB");
+    days->setSuffix(tr(" 天"));
+    capacity->setSpecialValueText(tr("不限"));
+    days->setSpecialValueText(tr("永久"));
+    const auto syncLimits = [=] {
+        capacity->setValue(manager->config.get("historyMiB").toInt());
+        days->setValue(manager->config.get("historyDays").toInt());
+    };
+    syncLimits();
+    limits->addWidget(ui::label(tr("内容容量")));
+    limits->addWidget(capacity, 1);
+    limits->addWidget(ui::label(tr("保留期限")));
+    limits->addWidget(days, 1);
+    auto *clean = ui::button(tr("保存并整理"));
+    clean->setObjectName("applyHistoryLimits");
+    limits->addWidget(clean);
+    record->addLayout(limits);
+    auto *usage = ui::label({}, "muted");
+    usage->setWordWrap(true);
+    const auto summarize = [=] {
+        const auto &clips = manager->clipboard;
+        usage->setText(tr("%1 条 · 内容约 %2 MiB（不含数据库开销）。置顶记录计入容量，始终保留。")
+            .arg(clips.items().size()).arg(clips.usage() / 1048576.0, 0, 'f', 2));
+    };
+    connect(&manager->clipboard, &ClipboardService::changed, usage, summarize);
+    summarize();
+    record->addWidget(usage);
+    connect(clean, &QPushButton::clicked, this, [=, this] {
+        auto prefs = manager->config.settings();
+        prefs["historyDays"] = days->value();
+        prefs["historyMiB"] = capacity->value();
+        const auto &items = manager->clipboard.items();
+        const auto count = items.size() - ClipboardService::retained(items, prefs).size();
+        if (QMessageBox::question(this, tr("整理复制记录"),
+            tr("按当前限制将删除 %1 条未置顶记录，之后自动整理。此操作无法撤销，继续吗？").arg(count),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+        if (!manager->update({{"historyDays", days->value()}, {"historyMiB", capacity->value()}})) {
+            syncLimits();
+            return;
+        }
+        QString error;
+        if (!manager->clipboard.cleanup(error)) emit manager->failed(error);
+        else summarize();
+    });
     auto *release = ui::panel(body, tr("应用更新"));
     auto *versionRow = new QHBoxLayout;
     auto *version = ui::label(tr("当前版本 %1 · Qt").arg(QCoreApplication::applicationVersion()), "muted");

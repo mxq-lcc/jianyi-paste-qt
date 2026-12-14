@@ -1,6 +1,7 @@
 #include "managers/orbitmanager.h"
 #include "managers/thememanager.h"
 #include "platform/desktop.h"
+#include "services/historysearch.h"
 #include "widgets/pages/librarypage.h"
 
 #include <QApplication>
@@ -99,6 +100,17 @@ void library(int size)
     });
 }
 
+void longHistorySearch()
+{
+    auto items = fixtures(500);
+    for (auto &e : items) e.content = QString(10000, QChar(0x4e00)) + e.id;
+    HistorySearch index;
+    measure("search_long_cached", 11, [&](int i) {
+        const auto result = index.find({}, items, i % 2 ? "zzzz" : "zzz", {}, 0);
+        check(result.error.isEmpty() && result.items.isEmpty());
+    });
+}
+
 void history(bool media)
 {
     QTemporaryDir temp;
@@ -135,6 +147,11 @@ void history(bool media)
     LibraryPage first(&app, LibraryPage::History), second(&app, LibraryPage::History, true);
     const QString suffix = media ? "mixed" : "text";
     auto *clip = QApplication::clipboard();
+    HistorySearch index;
+    measure("search_cached_" + suffix, 31, [&](int i) {
+        auto result = index.find(app.clipboard.database(), app.clipboard.items(), i % 2 ? "cs" : "测试", {}, 0);
+        check(result.error.isEmpty() && result.items.size() == 500);
+    });
     measure("capture_ui_" + suffix, 31, [&](int i) {
         const auto text = QString("外部文本 %1").arg(i);
         clip->setText(text);
@@ -142,10 +159,18 @@ void history(bool media)
     });
     check(app.clipboard.load(error));
     check(app.clipboard.items().size() == (media ? 503 : 500));
+    measure("capture10_flush_" + suffix, 11, [&](int i) {
+        for (int j = 0; j < 10; ++j) clip->setText(QString("仅保存 %1").arg(i * 10 + j));
+        check(app.clipboard.flush(error));
+    });
+    check(app.clipboard.load(error));
+    auto firstRecord = app.clipboard.items().first();
+    check(app.clipboard.resolve(firstRecord, error) && firstRecord.content == "仅保存 139");
     measure("capture10_reload_" + suffix, 11, [&](int i) {
         for (int j = 0; j < 10; ++j) clip->setText(QString("连续复制 %1").arg(i * 10 + j));
         check(app.clipboard.load(error));
-        check(app.clipboard.items().first().content == QString("连续复制 %1").arg(i * 10 + 9));
+        auto record = app.clipboard.items().first();
+        check(app.clipboard.resolve(record, error) && record.content == QString("连续复制 %1").arg(i * 10 + 9));
     });
 }
 
@@ -162,6 +187,7 @@ int main(int argc, char **argv)
 #ifdef Q_OS_WIN
     history(false);
     history(true);
+    longHistorySearch();
 #endif
     QString error;
     check(ConfigManager::write(app.arguments().at(1), QJsonDocument(metrics).toJson(), error));

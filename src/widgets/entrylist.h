@@ -2,6 +2,7 @@
 
 #include "core/entry.h"
 #include <QListView>
+#include <QSet>
 
 namespace jy {
 
@@ -20,6 +21,9 @@ public:
     int columns() const { return m_columns; }
     const Entries &entries() const;
     bool history() const { return m_history; }
+    void setHistoryFile(const QString &file) { m_file = file; }
+    void requestThumbnail(const Entry &entry, const QString &key);
+    void releaseImages();
 
 signals:
     void moved(const QString &from, const QString &to);
@@ -34,6 +38,8 @@ protected:
 private:
     void layoutCells();
     EntryModel *m_model;
+    QString m_file;
+    QSet<QString> m_pending;
     int m_columns = 1, m_requested = 1;
     bool m_history = false, m_reorder = false, m_quick = false;
     QPoint m_origin;

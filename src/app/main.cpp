@@ -72,7 +72,7 @@ static int start(QApplication &app)
     const auto warn = [](const QString &error) {
         QMessageBox::warning(QApplication::activeWindow(), tr("简一星环贴"), error);
     };
-    QObject::connect(&manager, &OrbitManager::failed, &app, warn);
+    if (!smoke) QObject::connect(&manager, &OrbitManager::failed, &app, warn);
     QString error;
     if (!smoke && args.isSet("default-library")) {
         if (!manager.config.load(error) || !manager.config.update({{"libraryDirectory", ""}}, error)) {
@@ -84,6 +84,8 @@ static int start(QApplication &app)
         if (!smoke) warn(error + "\n" + manager.config.path());
         return 2;
     }
+    // 临时目录中实际建库并重读，部署缺少 SQLite 插件时返回失败。
+    if (smoke && (!manager.clipboard.clear(error) || !manager.clipboard.load(error))) return 5;
     English english;
     if (manager.config.get("language") == "en") app.installTranslator(&english);
     ThemeManager theme(&manager.config);
@@ -103,6 +105,18 @@ static int start(QApplication &app)
     auto *library = trayMenu.addAction(tr("提示词库"));
     auto *history = trayMenu.addAction(tr("复制记录"));
     auto *judge = trayMenu.addAction(tr("AI 判断"));
+    auto *pause = trayMenu.addMenu(tr("暂停收录"));
+    for (int minutes : {5, 30, 60}) {
+        pause->addAction(tr("%1 分钟").arg(minutes), &manager, [&, minutes] { manager.clipboard.pause(minutes); });
+    }
+    auto *resume = trayMenu.addAction(tr("恢复收录"), &manager, [&] { manager.clipboard.pause(0); });
+    resume->setVisible(false);
+    QObject::connect(&manager.clipboard, &ClipboardService::pauseChanged, &tray, [=, &tray](bool paused) {
+        resume->setVisible(paused);
+        pause->menuAction()->setVisible(!paused);
+        tray.setToolTip(paused ? tr("简一星环贴 · 已暂停收录") : tr("简一星环贴"));
+        if (!paused) tray.showMessage(tr("简一星环贴"), tr("已恢复收录"));
+    });
     trayMenu.addSeparator();
     auto *visible = trayMenu.addAction(tr("显示悬浮球"));
     visible->setCheckable(true);
@@ -139,7 +153,7 @@ static int start(QApplication &app)
             popup.hide();
             return;
         }
-        if (!popup.isVisible()) desktop.rememberTarget();
+        if (!popup.isVisible() || !popup.isActiveWindow()) desktop.rememberTarget();
         (zone == 2 ? menu : ai).hide();
         popup.openAt(zone, cursor || !ball.isVisible() ? QRect(QCursor::pos(), QSize(1, 1)) : ball.geometry());
     };

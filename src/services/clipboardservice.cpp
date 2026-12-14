@@ -1,13 +1,13 @@
 #include "services/clipboardservice.h"
+#include "services/historyrepository.h"
 #include "core/configmanager.h"
 #include "platform/desktop.h"
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QDateTime>
 #include <QFile>
 #include <QGuiApplication>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <QMimeData>
 #include <QUrl>
 
@@ -15,61 +15,39 @@ namespace jy {
 
 static const QString orbitFormat = QStringLiteral("application/x-jianyi-orbit");
 
-static SnapshotWriter::Result writeHistory(const QString &file, const Entries &items, const QByteArray &)
-{
-#ifdef Q_OS_WIN
-    QJsonArray list;
-    for (const auto &e : items) list.append(e.json(true));
-    QString error;
-    const auto bytes = Desktop::protect(QJsonDocument(list).toJson(QJsonDocument::Compact), false, error);
-    if (error.isEmpty()) ConfigManager::write(file, bytes, error);
-    return {error, {}};
-#else
-    Q_UNUSED(file)
-    Q_UNUSED(items)
-    return {};
-#endif
-}
-
 ClipboardService::ClipboardService(ConfigManager *config, QObject *parent)
-    : QObject(parent), m_config(config), m_writer(m_items, config->path("history.dat"), writeHistory)
+    : QObject(parent), m_config(config), m_writer(m_items, config->path("history.db"), HistoryRepository::save)
 {
     connect(&m_writer, &SnapshotWriter::failed, this, &ClipboardService::failed);
+    connect(&m_writer, &SnapshotWriter::settled, this, [this] {
+        releaseSaved();
+        emit saved();
+    });
+    m_pause.setSingleShot(true);
+    connect(&m_pause, &QTimer::timeout, this, [this] { pause(0); });
+    m_expiry.setInterval(30 * 60 * 1000);
+    connect(&m_expiry, &QTimer::timeout, this, [this] {
+        if (m_blocked || m_config->get("historyDays").toInt() <= 0) return;
+        QString error;
+        if (!cleanup(error)) emit failed(error);
+    });
 }
 
 bool ClipboardService::load(QString &error)
 {
     if (!flush(error)) return false;
-    const auto file = m_writer.file();
-    if (!QFile::exists(file)) {
 #ifdef Q_OS_WIN
-        m_items.clear();
-        m_blocked = false;
-        emit changed();
-#endif
-        return true;
-    }
-    m_blocked = true;
-    const auto bytes = ConfigManager::read(file, error);
-    if (!error.isEmpty()) return false;
-    const auto doc = QJsonDocument::fromJson(Desktop::protect(bytes, true, error));
-    if (!doc.isArray()) {
-        if (error.isEmpty()) error = tr("无法读取复制记录，已暂停写入。");
-        return false;
-    }
-    const auto array = doc.array();
     Entries next;
-    next.reserve(array.size());
-    for (const auto &value : array) {
-        auto item = Entry::read(value.toObject(), true);
-        if (!item.hasData()) {
-            error = tr("无法读取复制记录，已暂停写入。");
-            return false;
-        }
-        next.append(std::move(item));
-    }
+    QByteArray revision;
+    m_blocked = true;
+    if (!HistoryRepository::load(m_writer.file(), next, revision, error)) return false;
+    m_writer.reset(m_writer.file(), revision);
     m_items = std::move(next);
+    releaseSaved();
+#endif
     m_blocked = false;
+    if ((m_config->get("historyDays").toInt() > 0 || m_config->get("historyMiB").toInt() > 0)
+        && !cleanup(error)) return false;
     emit changed();
     return true;
 }
@@ -77,13 +55,53 @@ bool ClipboardService::load(QString &error)
 bool ClipboardService::commit(Entries next, QString &error)
 {
     if (m_blocked) {
-        error = tr("记录文件未能解密，请先检查数据目录。");
+        error = tr("复制记录不可用，请先检查数据目录。");
         return false;
     }
     if (!m_writer.commit(next, error)) return false;
     m_items = std::move(next);
+    releaseSaved();
     emit changed();
     return true;
+}
+
+void ClipboardService::releaseSaved()
+{
+#ifdef Q_OS_WIN
+    for (auto &e : m_items) e.releasePayload();
+#endif
+}
+
+bool ClipboardService::resolve(Entry &entry, QString &error) const
+{
+    if (entry.deferredKind.isEmpty()) return true;
+    Entries batch{entry};
+    if (!HistoryRepository::hydrate(database(), batch, error, true)) return false;
+    entry = batch.first();
+    return true;
+}
+
+qint64 ClipboardService::usage() const
+{
+    qint64 bytes = 0;
+    for (const auto &e : m_items) bytes += e.bytes;
+    return bytes;
+}
+
+bool ClipboardService::cleanup(QString &error)
+{
+    const auto next = retained(m_items, m_config->settings());
+    return next.size() == m_items.size() || commit(next, error);
+}
+
+void ClipboardService::pause(int minutes)
+{
+    if (minutes > 0) m_pause.start(qMin(minutes, 1440) * 60000);
+    else {
+        m_pause.stop();
+        m_lastSeen = Desktop::clipboardSequence();
+    }
+    emit pauseChanged(paused());
 }
 
 QString ClipboardService::encode(const QImage &image)
@@ -124,8 +142,14 @@ Entry ClipboardService::fromMime(const QMimeData *data, const QJsonObject &prefs
             if (image.sizeInBytes() <= 64 * 1024 * 1024) e.image = encode(image);
         }
     } else if (data->hasText() && prefs["recordText"].toBool(true)) {
-        e.content = data->text().left(100000);
+        e.content = data->text();
+        if (e.content.size() > 100000) {
+            e.indexHistory();
+            e.truncatedFrom = e.content.size();
+            e.content.truncate(100000);
+        }
         if (!e.content.isEmpty() && e.content.back().isHighSurrogate()) e.content.chop(1);
+        if (e.truncatedFrom) e.bytes = e.content.size() * 2;
     }
     return e;
 }
@@ -133,13 +157,13 @@ Entry ClipboardService::fromMime(const QMimeData *data, const QJsonObject &prefs
 Entries ClipboardService::append(Entries items, Entry entry, const QJsonObject &prefs)
 {
     if (!entry.hasData()) return items;
+    entry.indexHistory();
     entry.id = Entry::newId();
     entry.created = entry.updated = Entry::timestamp();
     entry.count = 1;
     for (int i = 0; i < items.size(); ++i) {
         const auto &old = items.at(i);
-        if (old.image != entry.image || old.content != entry.content
-            || old.files != entry.files) continue;
+        if (old.fingerprint != entry.fingerprint) continue;
         entry.id = old.id;
         entry.created = old.created;
         entry.count = qMin(old.count, INT_MAX - 1) + 1;
@@ -148,12 +172,30 @@ Entries ClipboardService::append(Entries items, Entry entry, const QJsonObject &
         break;
     }
     items.prepend(entry);
+    return retained(std::move(items), prefs);
+}
+
+Entries ClipboardService::retained(Entries items, const QJsonObject &prefs)
+{
+    const int days = qBound(0, prefs["historyDays"].toInt(), 3650);
+    const auto cutoff = QDateTime::currentDateTimeUtc().addDays(-days);
+    const qint64 capacity = qint64(qBound(0, prefs["historyMiB"].toInt(), 102400)) * 1024 * 1024;
+    qint64 remainingBytes = capacity;
+    if (capacity) for (const auto &e : std::as_const(items)) if (e.pinned) remainingBytes -= e.bytes;
     int texts = qBound(10, prefs["textMax"].toInt(500), 2000);
     int images = qBound(1, prefs["imageMax"].toInt(30), 200);
     int files = qBound(1, prefs["filesMax"].toInt(100), 500);
     items.removeIf([&](const Entry &e) {
-        int &remaining = !e.image.isEmpty() ? images : !e.files.isEmpty() ? files : texts;
-        return --remaining < 0 && !e.pinned;
+        if (e.pinned) return false;
+        if (days) {
+            const auto when = QDateTime::fromString(e.updated, Qt::ISODateWithMs);
+            if (when.isValid() && when < cutoff) return true;
+        }
+        int &remaining = e.kind() == "image" ? images : e.kind() == "files" ? files : texts;
+        if (remaining <= 0 || (capacity && remainingBytes < e.bytes)) return true;
+        --remaining;
+        remainingBytes -= e.bytes;
+        return false;
     });
     return items;
 }
@@ -162,9 +204,10 @@ void ClipboardService::start()
 {
     if (m_listening) return;
     m_listening = true;
+    m_expiry.start();
     m_lastSeen = Desktop::clipboardSequence();
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
-        if (m_blocked) return;
+        if (paused()) return;
         // Windows 可能把多条延迟通知一起投递，此时只能读取同一份最新内容。
         const auto sequence = Desktop::clipboardSequence();
         if (sequence && sequence == m_lastSeen) return;
@@ -182,10 +225,12 @@ void ClipboardService::start()
     });
 }
 
-bool ClipboardService::put(const Entry &entry, QString &error)
+bool ClipboardService::put(const Entry &source, QString &error)
 {
+    auto entry = source;
     error.clear();
     m_sequence = 0;
+    if (!resolve(entry, error)) return false;
     if (!entry.hasData()) {
         error = tr("没有可复制的内容。");
         return false;

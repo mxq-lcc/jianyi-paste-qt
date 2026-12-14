@@ -1,6 +1,9 @@
 #include "widgets/entrylist.h"
 #include "managers/thememanager.h"
 #include "services/clipboardservice.h"
+#include "services/historyrepository.h"
+#include <QtConcurrent/QtConcurrentRun>
+#include <QFutureWatcher>
 
 #include <QApplication>
 #include <QDateTime>
@@ -80,24 +83,30 @@ public:
 
         QString name = e.name, description = e.content.left(200).simplified(), tag = e.category;
         if (m_list->history()) {
-            tag = e.image.isEmpty() ? (e.files.isEmpty() ? tr("文本") : tr("文件")) : tr("图片");
+            tag = e.kind() == "image" ? tr("图片") : e.files.isEmpty() ? tr("文本") : tr("文件");
+            if (e.truncatedFrom) tag = tr("已截断");
             name = e.files.isEmpty() ? description : QFileInfo(e.files.first()).fileName();
-            if (!e.image.isEmpty()) name = tr("剪贴板图片");
+            if (e.kind() == "image") name = tr("剪贴板图片");
             if (e.pinned) name.prepend(tr("置顶  ·  "));
             description = QDateTime::fromString(e.updated, Qt::ISODateWithMs).toLocalTime().toString("MM-dd HH:mm");
             if (!e.files.isEmpty()) description += tr("   ·   %1 个文件").arg(e.files.size());
             description += tr("   ·   %1 次").arg(e.count);
         }
         int left = box.left();
-        if (!e.image.isEmpty()) {
+        if (e.kind() == "image") {
             const QString key = "img/" + e.id + e.updated;
             QPixmap thumb;
             if (!QPixmapCache::find(key, &thumb)) {
-                thumb = QPixmap::fromImage(ClipboardService::decode(e.image).scaled(84, 84, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-                QPixmapCache::insert(key, thumb);
+                if (m_list->history()) m_list->requestThumbnail(e, key);
+                else {
+                    thumb = QPixmap::fromImage(ClipboardService::decode(e.image).scaled(84, 84, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                    QPixmapCache::insert(key, thumb);
+                }
             }
-            const auto fitted = thumb.size().scaled(36, 36, Qt::KeepAspectRatio);
-            p->drawPixmap(QRect(QPoint(left, box.top() + 2), fitted), thumb);
+            if (!thumb.isNull()) {
+                const auto fitted = thumb.size().scaled(36, 36, Qt::KeepAspectRatio);
+                p->drawPixmap(QRect(QPoint(left, box.top() + 2), fitted), thumb);
+            }
             left += 46;
         }
 
@@ -159,6 +168,35 @@ EntryList::EntryList(QWidget *parent) : QListView(parent), m_model(new EntryMode
 const Entries &EntryList::entries() const
 {
     return m_model->items;
+}
+
+void EntryList::releaseImages()
+{
+    for (auto &e : m_model->items) if (!e.image.isEmpty()) e.releasePayload();
+}
+
+void EntryList::requestThumbnail(const Entry &entry, const QString &key)
+{
+    if (m_pending.contains(key)) return;
+    m_pending.insert(key);
+    auto *watcher = new QFutureWatcher<QImage>(this);
+    connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, key] {
+        const auto image = watcher->result();
+        watcher->deleteLater();
+        m_pending.remove(key);
+        if (!image.isNull()) {
+            QPixmapCache::insert(key, QPixmap::fromImage(image));
+            viewport()->update();
+        }
+    });
+    static QThreadPool pool;
+    pool.setMaxThreadCount(2);
+    watcher->setFuture(QtConcurrent::run(&pool, [file=m_file, entry] {
+        QString error;
+        Entries batch{entry};
+        if (!HistoryRepository::hydrate(file, batch, error, true)) return QImage{};
+        return ClipboardService::decode(batch.first().image).scaled(84, 84, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }));
 }
 
 void EntryList::setCount(int row, int count)

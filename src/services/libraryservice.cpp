@@ -1,5 +1,9 @@
 #include "services/libraryservice.h"
 #include "core/configmanager.h"
+#include "services/clipboardservice.h"
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -30,10 +34,19 @@ LibraryService::LibraryService(const QString &file, QObject *parent)
     connect(&m_writer, &SnapshotWriter::failed, this, &LibraryService::failed);
 }
 
-Entries LibraryService::parse(const QByteArray &json, QString &error)
+static bool validImage(const QString &image)
+{
+    return image.isEmpty() || (image.startsWith("data:image/") && !ClipboardService::decode(image).isNull());
+}
+
+Entries LibraryService::parse(const QByteArray &json, QString &error, bool validateImages,
+                              bool *isBackup, QList<int> *skippedImages)
 {
     error.clear();
+    if (skippedImages) skippedImages->clear();
     const auto doc = QJsonDocument::fromJson(json);
+    if (isBackup) *isBackup = doc.object().value("app") == "jianyi-orbit-paste"
+        && doc.object().value("version").toInt() == 1 && doc.object().value("snippets").isArray();
     const auto array = doc.isArray() ? QJsonValue(doc.array()) : doc.object().value("snippets");
     if (!array.isArray()) {
         error = tr("需要词条数组或含 snippets 数组的 JSON 文件。");
@@ -42,12 +55,26 @@ Entries LibraryService::parse(const QByteArray &json, QString &error)
     Entries result;
     QSet<QString> ids;
     const auto values = array.toArray();
+    if (isBackup && values.size() > (*isBackup ? maxBackupItems : 5000)) {
+        error = *isBackup ? tr("备份上限为 10 万条、256 MiB。") : tr("一次最多导入 5000 条，请拆分文件。");
+        return {};
+    }
     result.reserve(values.size());
     ids.reserve(values.size());
+    int row = 0;
     for (const auto &value : values) {
+        ++row;
         Entry e = Entry::read(value.toObject());
+        if (validateImages && !validImage(value.toObject().value("image").toString())) {
+            if (skippedImages) {
+                skippedImages->append(row);
+                continue;
+            }
+            error = tr("第 %1 条图片无法解码，已取消导入。").arg(row);
+            return {};
+        }
         if (!e.hasData()) {
-            error = tr("第 %1 条缺少正文或图片，已取消读取。").arg(result.size() + 1);
+            error = tr("第 %1 条缺少正文或图片，已取消读取。").arg(row);
             return {};
         }
         if (ids.contains(e.id)) e.id = Entry::newId();
@@ -64,6 +91,29 @@ QByteArray LibraryService::serialize(const Entries &items, bool backup)
     if (!backup) return QJsonDocument(array).toJson(QJsonDocument::Compact);
     return QJsonDocument(QJsonObject{{"app", "jianyi-orbit-paste"}, {"version", 1},
                                     {"exportedAt", Entry::timestamp()}, {"snippets", array}}).toJson();
+}
+
+bool LibraryService::writeBackup(const Entries &items, const QString &path, QString &error)
+{
+    // 手动导出与替换前备份共用预检，任何失败都不能覆盖已有文件。
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        const auto &entry = items.at(i);
+        if (!validImage(entry.image)) {
+            error = tr("词库第 %1 条「%2」的图片损坏。请更换或移除图片后重试，未写入备份或替换词库。")
+                .arg(i + 1).arg(entry.name.left(48));
+            return false;
+        }
+        if (entry.image.isEmpty() && entry.content.trimmed().isEmpty()) {
+            error = tr("第 %1 条缺少正文或图片，已取消读取。").arg(i + 1);
+            return false;
+        }
+    }
+    if (items.size() <= maxBackupItems) {
+        const auto bytes = serialize(items, true);
+        if (bytes.size() <= maxBackupBytes) return ConfigManager::write(path, bytes, error);
+    }
+    error = tr("备份上限为 10 万条、256 MiB。");
+    return false;
 }
 
 Entries LibraryService::presets(QString &error)
@@ -173,10 +223,25 @@ bool LibraryService::move(const QString &from, const QString &to, QString &error
     return commit(next, error);
 }
 
+bool LibraryService::restore(const Entries &entries, QString &backup, QString &error)
+{
+    backup.clear();
+    if (!flush(error)) return false;
+    const auto name = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz") + "-before-restore.json";
+    const auto path = QFileInfo(file()).dir().filePath(name);
+    if (QFile::exists(path)) {
+        error = tr("备份文件已存在，请稍后重试。");
+        return false;
+    }
+    if (!writeBackup(m_items, path, error)) return false;
+    backup = path;
+    return commit(entries, error);
+}
+
 int LibraryService::merge(const Entries &incoming, QString &error)
 {
     const auto key = [](const Entry &e) {
-        return QStringList{e.name, e.category, e.content, e.image};
+        return QStringList{e.name, e.category, e.content, e.image, QString::number(e.literal)};
     };
     Entries next = m_items;
     QSet<QStringList> seen;
@@ -212,7 +277,7 @@ QStringList LibraryService::categories(const Entries &items, const QStringList &
 }
 
 // 按 U+4E00 到 U+9FFF 的顺序存放 pinyin-pro 3.29.4 的单字首字母，授权见资源目录。
-static QString initials(const QString &text)
+QString LibraryService::initials(const QString &text)
 {
     static const QByteArray table = [] {
         QFile f(":/initials.txt");
@@ -253,7 +318,7 @@ Entries LibraryService::filter(const Entries &items, const QString &query, const
                 if (shortName.startsWith(q)) score = 90;
                 else if (shortName.contains(q)) score = 60;
             }
-            if (!score && e.content.contains(q, Qt::CaseInsensitive)) score = 40;
+            if (!score && !history && e.content.contains(q, Qt::CaseInsensitive)) score = 40;
             if (!score) continue;
         }
         matches.append({&e, score});

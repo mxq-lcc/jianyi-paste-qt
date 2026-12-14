@@ -29,6 +29,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
 
 private:
+    void fitPosition(QScreen *target = nullptr);
     void refresh();
     OrbitManager *m_manager;
     QSvgRenderer m_clover;

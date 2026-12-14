@@ -1,6 +1,7 @@
 add_executable(tst_orbit tst_orbit.cpp ../resources/resources.qrc)
+target_compile_definitions(tst_orbit PRIVATE JIANYI_APP_VERSION="${PROJECT_VERSION}")
 add_executable(tst_copy tst_copy.cpp ../resources/resources.qrc)
-target_link_libraries(tst_copy PRIVATE jianyi_desktop Qt6::Test)
+target_link_libraries(tst_copy PRIVATE jianyi_desktop Qt6::Test Qt6::Sql)
 add_test(NAME orbit_copy COMMAND tst_copy -o copy-tests.txt,txt -o -,txt)
 add_executable(bench_orbit EXCLUDE_FROM_ALL bench_orbit.cpp ../resources/resources.qrc)
 target_link_libraries(bench_orbit PRIVATE jianyi_desktop)

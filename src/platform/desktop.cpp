@@ -105,7 +105,11 @@ void Desktop::paste(quint32 sequence)
         emit clipboardReplaced();
         return;
     }
-    if (!target || !IsWindow(target) || !SetForegroundWindow(target)) {
+    const auto foreground = GetForegroundWindow();
+    DWORD owner = 0;
+    if (foreground) GetWindowThreadProcessId(foreground, &owner);
+    if ((foreground && foreground != target && owner != GetCurrentProcessId())
+        || !target || !IsWindow(target) || !SetForegroundWindow(target)) {
         emit pasteFailed();
         return;
     }

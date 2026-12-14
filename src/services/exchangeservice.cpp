@@ -61,6 +61,10 @@ static Entries readCsv(const QString &csv, QString &error)
             field.clear();
             if (c == '\n') {
                 rows << row;
+                if (rows.size() > maxItems + 1) {
+                    error = ExchangeService::tr("一次最多导入 5000 条，请拆分文件。");
+                    return {};
+                }
                 row.clear();
             }
         } else if (quoted || c != '\r') field += c;
@@ -73,12 +77,21 @@ static Entries readCsv(const QString &csv, QString &error)
     return parseTable(rows, false, error);
 }
 
-Entries ExchangeService::importFile(const QString &path, QString &error)
+Entries ExchangeService::importFile(const QString &path, QString &error, bool restore, QList<int> *skippedImages)
 {
     error.clear();
+    if (skippedImages) skippedImages->clear();
     const QFileInfo file(path);
     const auto ext = file.suffix().toLower();
-    if (file.size() > 100 * 1024 * 1024) {
+    if (restore && ext != "json") {
+        error = tr("请使用本应用导出的 JSON 备份。");
+        return {};
+    }
+    if (ext == "json" && file.size() > LibraryService::maxBackupBytes) {
+        error = tr("备份上限为 10 万条、256 MiB。");
+        return {};
+    }
+    if (ext != "json" && file.size() > 100 * 1024 * 1024) {
         error = tr("文件超过 100 MB，请分批导入。");
         return {};
     }
@@ -100,7 +113,18 @@ Entries ExchangeService::importFile(const QString &path, QString &error)
     } else {
         const auto data = ConfigManager::read(path, error);
         if (!error.isEmpty()) return {};
-        if (ext == "json") entries = LibraryService::parse(data, error);
+        if (ext == "json") {
+            bool backup = false;
+            entries = LibraryService::parse(data, error, true, &backup, restore ? nullptr : skippedImages);
+            if (!error.isEmpty()) return {};
+            if (entries.isEmpty() && skippedImages && !skippedImages->isEmpty()) {
+                error = tr("所有词条均含损坏图片，未导入任何内容。");
+                return {};
+            }
+            if (restore && !backup) error = tr("请使用本应用导出的 JSON 备份。");
+            else if (backup && (restore || !entries.isEmpty())) return entries;
+            else if (!backup && data.size() > 100 * 1024 * 1024) error = tr("文件超过 100 MB，请分批导入。");
+        }
         else if (ext == "csv") entries = readCsv(QString::fromUtf8(data), error);
         else if (ext == "yml" || ext == "yaml") {
             try {
@@ -125,8 +149,7 @@ Entries ExchangeService::importFile(const QString &path, QString &error)
 
 bool ExchangeService::exportFile(const Entries &entries, const QString &path, QString &error)
 {
-    if (!path.endsWith(".xlsx", Qt::CaseInsensitive))
-        return ConfigManager::write(path, LibraryService::serialize(entries, true), error);
+    if (!path.endsWith(".xlsx", Qt::CaseInsensitive)) return LibraryService::writeBackup(entries, path, error);
 
     QXlsx::Document book;
     auto *sheet = book.currentWorksheet();
@@ -190,7 +213,7 @@ void ExchangeService::fetchPresets()
             || obj["name"] != "presets.json" || obj["encoding"] != "base64") {
             error = tr("无法获取 GitHub 预置库，请检查网络后重试。");
         } else {
-            entries = LibraryService::parse(QByteArray::fromBase64(obj["content"].toString().toLatin1()), error);
+            entries = LibraryService::parse(QByteArray::fromBase64(obj["content"].toString().toLatin1()), error, true);
             if (entries.isEmpty()) error = tr("远程预置库为空或格式错误。");
         }
         emit received(entries, error);

@@ -15,6 +15,7 @@ SnapshotWriter::SnapshotWriter(const Entries &items, QString file, Save save)
         const auto error = collect();
         if (!error.isEmpty()) emit failed(error);
         else if (m_dirty && !m_delay.isActive()) dispatch();
+        else if (!m_dirty) emit settled();
     });
 }
 

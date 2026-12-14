@@ -25,6 +25,7 @@ public:
 
 signals:
     void failed(const QString &error);
+    void settled();
 
 private:
     void dispatch();

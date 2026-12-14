@@ -9,7 +9,8 @@ class ExchangeService final : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
-    static Entries importFile(const QString &path, QString &error);
+    static Entries importFile(const QString &path, QString &error, bool restore = false,
+                              QList<int> *skippedImages = nullptr);
     static bool exportFile(const Entries &entries, const QString &path, QString &error);
     void fetchPresets();
     void checkRelease();

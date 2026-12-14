@@ -2,6 +2,7 @@
 
 #include "core/entry.h"
 #include <QWidget>
+#include <memory>
 
 class QLineEdit;
 class QTabBar;
@@ -12,6 +13,7 @@ class QPushButton;
 namespace jy {
 class EntryList;
 class OrbitManager;
+class HistorySearch;
 
 class LibraryPage final : public QWidget {
     Q_OBJECT
@@ -28,10 +30,14 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void filter();
+    void showHistoryPage();
+    void setPage(int page);
+    Entry selected();
     void updateCount(const QString &id, int count);
     void edit();
     void remove();
@@ -45,6 +51,12 @@ private:
     bool m_quick;
     bool m_dirty = true;
     Entries m_presets;
+    Entries m_results;
+    std::shared_ptr<HistorySearch> m_index;
+    int m_page = 0;
+    qsizetype m_skipped = 0;
+    bool m_searching = false, m_enterPending = false;
+    QPushButton *m_prev = nullptr, *m_next = nullptr;
     QLineEdit *m_search;
     QTabBar *m_tabs;
     EntryList *m_list;

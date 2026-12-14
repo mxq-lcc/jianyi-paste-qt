@@ -12,7 +12,7 @@ public:
     explicit ExchangePage(OrbitManager *manager);
 
 private:
-    void importEntries();
+    void importEntries(bool restore = false);
     void exportEntries(bool excel);
 
     OrbitManager *m_manager;

@@ -96,7 +96,7 @@ bool OrbitManager::saveModel(const ModelOptions &options)
 
 bool OrbitManager::copy(Entry entry, const QHash<QString, QString> &fields, bool snippet)
 {
-    if (snippet && entry.image.isEmpty()) {
+    if (snippet && !entry.literal && entry.image.isEmpty()) {
         const QString clip = entry.content.contains("剪贴板") ? QGuiApplication::clipboard()->text() : QString{};
         entry.content = Template::expand(entry.content, fields, clip);
     }

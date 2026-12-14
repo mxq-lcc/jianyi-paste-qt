@@ -19,12 +19,18 @@ public:
     bool increment(const QString &id, QString &error);
     bool move(const QString &from, const QString &to, QString &error);
     int merge(const Entries &incoming, QString &error);
+    bool restore(const Entries &entries, QString &backup, QString &error);
     static QStringList categories(const Entries &items, const QStringList &preferred = {});
     static Entries filter(const Entries &items, const QString &query, const QString &category,
                           bool frequency = false, bool history = false);
-    static Entries parse(const QByteArray &json, QString &error);
+    static Entries parse(const QByteArray &json, QString &error, bool validateImages = false,
+                         bool *isBackup = nullptr, QList<int> *skippedImages = nullptr);
     static QByteArray serialize(const Entries &items, bool backup = false);
+    static bool writeBackup(const Entries &items, const QString &path, QString &error);
+    static constexpr int maxBackupBytes = 256 * 1024 * 1024;
+    static constexpr int maxBackupItems = 100000;
     static Entries presets(QString &error);
+    static QString initials(const QString &text);
 
 signals:
     void changed();

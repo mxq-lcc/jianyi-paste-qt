@@ -8,7 +8,8 @@
 
 | 组件 | 用途 | 对应版本、源码和许可 |
 | --- | --- | --- |
-| Qt | 原生窗口、网络、图像和并发 | [Qt 6.5.3 官方源代码](https://download.qt.io/archive/qt/6.5/6.5.3/single/) · [LGPL v3](https://www.gnu.org/licenses/lgpl-3.0.html) |
+| Qt | 原生窗口、网络、图像、并发、Qt SQL 与 QSQLITE 驱动 | [Qt 6.5.3 官方源代码](https://download.qt.io/archive/qt/6.5/6.5.3/single/) · [LGPL v3](https://www.gnu.org/licenses/lgpl-3.0.html) |
+| SQLite | 本地复制记录，由 QSQLITE 驱动提供 | [SQLite 公有领域声明](https://sqlite.org/copyright.html) |
 | QXlsx | Excel 导入导出 | [v1.4.8，MIT](https://github.com/QtExcel/QXlsx/blob/v1.4.8/LICENSE) |
 | yaml-cpp | Espanso YAML 解析 | [0.8.0，MIT](https://github.com/jbeder/yaml-cpp/blob/0.8.0/LICENSE) |
 | pinyin-pro | 按单字生成汉字拼音首字母表 | [3.29.4](https://www.npmjs.com/package/pinyin-pro/v/3.29.4) · [MIT](https://github.com/mxq-lcc/jianyi-paste-qt/blob/main/resources/pinyin-pro.LICENSE) |

@@ -6,6 +6,7 @@
 #include "widgets/pages/librarypage.h"
 #include "widgets/pages/settingspage.h"
 #include "widgets/ui.h"
+#include "widgets/workarea.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -15,6 +16,7 @@
 #include <QSizeGrip>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
+#include <QWindow>
 
 namespace jy {
 
@@ -22,9 +24,7 @@ MainWindow::MainWindow(OrbitManager *manager, ThemeManager *theme)
 {
     setWindowTitle(tr("简一星环贴"));
     setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
-    const auto available = screen()->availableGeometry().size() - QSize(24, 24);
-    setMinimumSize(QSize(930, 560).boundedTo(available));
-    resize(QSize(1180, 774).boundedTo(available));
+    resize(QSize(1180, 774).boundedTo(screen()->availableGeometry().size() - QSize(24, 24)));
     auto *root = new QWidget;
     root->setObjectName("rootShell");
     setCentralWidget(root);
@@ -75,7 +75,7 @@ MainWindow::MainWindow(OrbitManager *manager, ThemeManager *theme)
         const auto &config = manager->config;
         const bool active = config.get("recordText").toBool(true) || config.get("recordImage").toBool(true)
                             || config.get("recordFiles").toBool(true);
-        status->setText(active ? tr("复制记录已开启") : tr("复制记录已暂停"));
+        status->setText(active && !manager->clipboard.paused() ? tr("复制记录已开启") : tr("复制记录已暂停"));
     };
     update();
     rail->addWidget(quick);
@@ -91,10 +91,17 @@ MainWindow::MainWindow(OrbitManager *manager, ThemeManager *theme)
     m_stack->addWidget(new ExchangePage(manager));
     m_stack->addWidget(new SettingsPage(manager));
     m_stack->addWidget(new AiSettingsPage(manager));
-    main->addWidget(m_stack, 1);
+    // 极小的逻辑工作区允许滚动到页底，标题栏和导航保持可用。
+    auto *viewport = new QScrollArea;
+    viewport->setFrameShape(QFrame::NoFrame);
+    viewport->setWidgetResizable(true);
+    viewport->setWidget(m_stack);
+    m_stack->setAutoFillBackground(false);
+    main->addWidget(viewport, 1);
     m_grip = new QSizeGrip(this);
     m_grip->setFixedSize(16, 16);
     connect(&manager->config, &ConfigManager::changed, this, update);
+    connect(&manager->clipboard, &ClipboardService::pauseChanged, this, update);
     connect(manager, &OrbitManager::guideRequested, this, &MainWindow::guide);
     connect(theme, &ThemeManager::changed, this, refreshIcons);
     connect(m_nav, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
@@ -108,6 +115,34 @@ MainWindow::MainWindow(OrbitManager *manager, ThemeManager *theme)
     });
     connect(m_title, &FramelessTitleBar::closeClicked, this, &MainWindow::close);
     m_nav->setCurrentRow(0);
+    followScreen(screen());
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    if (auto *handle = windowHandle())
+        connect(handle, &QWindow::screenChanged, this, &MainWindow::followScreen, Qt::UniqueConnection);
+    followScreen(screen());
+}
+
+void MainWindow::followScreen(QScreen *target)
+{
+    disconnect(m_areaChanged);
+    if (!target) return;
+    m_areaChanged = connect(target, &QScreen::availableGeometryChanged, this, &MainWindow::fitWorkArea);
+    fitWorkArea(target->availableGeometry());
+}
+
+void MainWindow::fitWorkArea(const QRect &area)
+{
+    if (area.isEmpty()) return;
+    const auto limit = (area.size() - QSize(24, 24)).expandedTo(QSize(1, 1));
+    setMinimumSize(QSize(930, 560).boundedTo(limit));
+    if (isMaximized() || isFullScreen() || isMinimized()) return;
+    if (width() > area.width() || height() > area.height()) resize(size().boundedTo(limit));
+    if (isVisible() && !area.contains(geometry()))
+        move(ui::boundedPosition(area, size(), pos()));
 }
 
 void MainWindow::showPage(int index)
@@ -159,6 +194,7 @@ void MainWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::WindowStateChange && m_title) {
         m_title->setMaximized(isMaximized());
         m_grip->setVisible(!isMaximized());
+        if (isVisible() && screen()) fitWorkArea(screen()->availableGeometry());
     }
 }
 

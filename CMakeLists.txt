@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(JianYiOrbitPaste VERSION 0.9.6 LANGUAGES CXX)
+project(JianYiOrbitPaste VERSION 0.9.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ if(MSVC)
     endif()
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Concurrent Gui Widgets Network Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Concurrent Gui Widgets Network Sql Svg)
 include(FetchContent)
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.0)
     set(CMAKE_POLICY_VERSION_MINIMUM 3.5)

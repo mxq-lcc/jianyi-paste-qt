@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 
 namespace jy::AutoStart {
@@ -17,7 +18,15 @@ bool isSupported()
 bool isEnabled()
 {
     QSettings settings(QString::fromLatin1(kRunKey), QSettings::NativeFormat);
-    return settings.contains(QString::fromLatin1(kAppName));
+    const auto command = settings.value(QString::fromLatin1(kAppName)).toString().trimmed();
+    const auto path = command.startsWith('"') ? command.section('"', 1, 1) : command;
+    return !path.isEmpty() && QFileInfo(path) == QFileInfo(QCoreApplication::applicationFilePath());
+}
+
+bool needsRepair()
+{
+    QSettings settings(QString::fromLatin1(kRunKey), QSettings::NativeFormat);
+    return settings.contains(QString::fromLatin1(kAppName)) && !isEnabled();
 }
 
 bool setEnabled(bool enabled)

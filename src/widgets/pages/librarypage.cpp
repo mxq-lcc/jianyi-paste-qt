@@ -4,11 +4,17 @@
 #include "widgets/entrylist.h"
 #include "widgets/ui.h"
 
+#include "services/historyrepository.h"
+#include "services/historysearch.h"
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QJsonArray>
+#include <QApplication>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPromise>
 #include <QShortcut>
 #include <QTabBar>
 
@@ -104,6 +110,27 @@ LibraryPage::LibraryPage(OrbitManager *manager, Source source, bool quick)
     auto *bottom = new QHBoxLayout;
     m_count = ui::label({}, "muted");
     bottom->addWidget(m_count);
+    if (history) {
+        m_index = std::make_shared<HistorySearch>();
+        m_list->setHistoryFile(manager->clipboard.database());
+        connect(&manager->clipboard, &ClipboardService::saved, this, [this] {
+            for (auto &e : m_results) e.releasePayload();
+            m_list->releaseImages();
+        });
+        m_prev = ui::button("‹");
+        m_next = ui::button("›");
+        m_prev->setObjectName("previousPage");
+        m_next->setObjectName("nextPage");
+        m_prev->setToolTip(tr("上一页 PgUp"));
+        m_next->setToolTip(tr("下一页 PgDn"));
+        for (auto *button : {m_prev, m_next}) {
+            button->setAccessibleName(button->toolTip());
+            button->setFixedWidth(38);
+            bottom->addWidget(button);
+        }
+        connect(m_prev, &QPushButton::clicked, this, [this] { setPage(m_page - 1); });
+        connect(m_next, &QPushButton::clicked, this, [this] { setPage(m_page + 1); });
+    }
     bottom->addStretch();
     if (quick) {
         bottom->addWidget(ui::label(tr("↑ ↓ 选择     Tab 分类     Enter 复制     Esc 收起"), "hint"));
@@ -126,8 +153,8 @@ LibraryPage::LibraryPage(OrbitManager *manager, Source source, bool quick)
         action(tr("复制"), "primary", "copy", &LibraryPage::copySelected);
     }
     layout->addLayout(bottom);
-    connect(m_search, &QLineEdit::textChanged, this, [this] { filter(); m_list->setCurrentRow(0); });
-    connect(m_tabs, &QTabBar::currentChanged, this, [this] { filter(); m_list->setCurrentRow(0); });
+    connect(m_search, &QLineEdit::textChanged, this, [this] { m_page = 0; filter(); m_list->setCurrentRow(0); });
+    connect(m_tabs, &QTabBar::currentChanged, this, [this] { m_page = 0; filter(); m_list->setCurrentRow(0); });
     connect(m_tabs, &QTabBar::tabMoved, this, [this] {
         QJsonArray categories;
         for (int i = 0; i < m_tabs->count(); ++i)
@@ -139,7 +166,14 @@ LibraryPage::LibraryPage(OrbitManager *manager, Source source, bool quick)
     connect(m_list, &EntryList::customContextMenuRequested, this, &LibraryPage::menu);
     if (quick) connect(m_list, &EntryList::clicked, this, &LibraryPage::copySelected);
     else connect(m_list, &EntryList::doubleClicked, this, &LibraryPage::preview);
-    if (history) connect(&manager->clipboard, &ClipboardService::changed, this, &LibraryPage::refresh);
+    if (history) connect(&manager->clipboard, &ClipboardService::changed, this, [this] {
+        if (m_manager->clipboard.items().isEmpty()) {
+            ++m_index->generation;
+            m_index = std::make_shared<HistorySearch>();
+            m_page = 0;
+        }
+        refresh();
+    });
     else if (!presets) {
         connect(&manager->library, &LibraryService::changed, this, &LibraryPage::refresh);
         connect(&manager->library, &LibraryService::countChanged, this, &LibraryPage::updateCount);
@@ -160,6 +194,17 @@ void LibraryPage::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
     if (m_dirty) refresh();
+}
+
+void LibraryPage::hideEvent(QHideEvent *event)
+{
+    m_enterPending = false;
+    if (m_searching) {
+        ++m_index->generation;
+        m_searching = false;
+        m_dirty = true;
+    }
+    QWidget::hideEvent(event);
 }
 
 void LibraryPage::updateCount(const QString &id, int count)
@@ -185,7 +230,11 @@ void LibraryPage::refresh()
 {
     if (!isVisible()) {
         m_dirty = true;
-        if (m_source == History && m_list->count()) m_list->display({}, true, 1, false, m_quick);
+        if (m_source == History) {
+            ++m_index->generation;
+            m_results.clear();
+            if (m_list->count()) m_list->display({}, true, 1, false, m_quick);
+        }
         return;
     }
     m_dirty = false;
@@ -218,6 +267,63 @@ void LibraryPage::filter()
     const bool frequency = m_frequency && config.get("frequencyFirst").toBool();
     const auto &items = history ? m_manager->clipboard.items() :
                         m_source == Presets ? m_presets : m_manager->library.items();
+    if (history) {
+        const auto query = m_search->text().trimmed();
+        const auto kind = m_tabs->tabData(m_tabs->currentIndex()).toString();
+        const auto request = ++m_index->generation;
+        m_enterPending = false;
+        m_searching = false;
+        m_skipped = 0;
+        if (query.isEmpty()) {
+            m_results = LibraryService::filter(items, {}, kind, false, true);
+            showHistoryPage();
+            return;
+        }
+        const auto file = m_manager->clipboard.database();
+        auto done = [this, request, index=m_index](HistorySearch::Result result) {
+            if (index != m_index || m_index->generation != request) return;
+            const bool copy = m_enterPending;
+            m_searching = false;
+            m_enterPending = false;
+            m_skipped = result.skipped;
+            m_results = std::move(result.items);
+            showHistoryPage();
+            if (!result.error.isEmpty()) {
+                m_count->setText(result.error);
+                return;
+            }
+            // 回车只对本次查询生效。窗口失焦或首条读取失败时不自动改贴另一条。
+            if (copy && isVisible() && isActiveWindow() && !QApplication::activeModalWidget()
+                && !QApplication::activePopupWidget() && !m_results.isEmpty()
+                && m_list->current().id == m_results.first().id) copySelected();
+        };
+        if (items.size() <= 50 && m_manager->clipboard.usage() < 512 * 1024) {
+            done(m_index->find(file, items, query, kind, request));
+        } else {
+            m_results.clear();
+            showHistoryPage();
+            m_searching = true;
+            m_count->setText(tr("正在搜索…"));
+            auto *watcher = new QFutureWatcher<HistorySearch::Result>(this);
+            connect(watcher, &QFutureWatcherBase::progressValueChanged, this,
+                    [this, request, index=m_index, total=items.size()](int n) {
+                if (m_searching && index == m_index && request == index->generation && n > 0)
+                    m_count->setText(tr("正在搜索 %1 / %2…").arg(n).arg(total));
+            });
+            connect(watcher, &QFutureWatcherBase::finished, this, [watcher, done] {
+                done(watcher->result());
+                watcher->deleteLater();
+            });
+            watcher->setFuture(QtConcurrent::run([index=m_index, file, items, query, kind, request]
+                                                  (QPromise<HistorySearch::Result> &promise) {
+                promise.setProgressRange(0, int(items.size()));
+                promise.addResult(index->find(file, items, query, kind, request, [&](qsizetype n) {
+                    promise.setProgressValue(int(n));
+                }));
+            }));
+        }
+        return;
+    }
     const auto results = LibraryService::filter(items, m_search->text(), m_tabs->tabData(m_tabs->currentIndex()).toString(),
                                                 frequency, history);
     if (m_frequency) m_frequency->setChecked(frequency);
@@ -230,6 +336,51 @@ void LibraryPage::filter()
     m_count->setText(results.size() == items.size() ? tr("共 %1 条").arg(items.size())
                                                    : tr("%1 / %2 条").arg(results.size()).arg(items.size()));
     updateActions();
+}
+
+static constexpr int pageSize = 50;
+
+void LibraryPage::setPage(int page)
+{
+    if (page < 0 || page * pageSize >= m_results.size()) return;
+    m_page = page;
+    showHistoryPage();
+    m_list->setCurrentRow(0);
+    m_list->scrollToTop();
+}
+
+void LibraryPage::showHistoryPage()
+{
+    const int pages = qMax(1, (int(m_results.size()) + pageSize - 1) / pageSize);
+    m_page = qBound(0, m_page, pages - 1);
+    m_prev->setVisible(pages > 1);
+    m_next->setVisible(pages > 1);
+    m_prev->setEnabled(m_page > 0);
+    m_next->setEnabled(m_page + 1 < pages);
+    Entries page = m_results.mid(m_page * pageSize, pageSize);
+    QString error;
+    QSet<QString> unreadable;
+    if (!HistoryRepository::hydrate(m_manager->clipboard.database(), page, error, false, &unreadable))
+        page.clear();
+    else if (!unreadable.isEmpty())
+        page.removeIf([&](const Entry &entry) { return unreadable.contains(entry.id); });
+    m_list->display(page, true, 1, false, m_quick);
+    auto summary = tr("%1 条 · %2/%3 页").arg(m_results.size()).arg(m_page + 1).arg(pages);
+    const auto skipped = m_skipped + unreadable.size();
+    if (skipped) summary += tr(" · 跳过 %1 条不可读记录").arg(skipped);
+    m_count->setText(error.isEmpty() ? summary : error);
+    updateActions();
+}
+
+Entry LibraryPage::selected()
+{
+    auto entry = m_list->current();
+    QString error;
+    if (m_source == History && !m_manager->clipboard.resolve(entry, error)) {
+        emit m_manager->failed(error);
+        return {};
+    }
+    return entry;
 }
 
 void LibraryPage::updateActions()
@@ -263,8 +414,11 @@ void LibraryPage::addEntry()
 
 void LibraryPage::copySelected()
 {
-    const auto entry = m_list->current();
+    const auto entry = selected();
     if (entry.id.isEmpty()) return;
+    if (entry.truncatedFrom && QMessageBox::question(this, tr("已截断"),
+        tr("原文长度 %1，记录只保留前 %2 个 UTF-16 码元。继续复制？").arg(entry.truncatedFrom).arg(entry.content.size()),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
     if (EntryDialogs::copy(this, m_manager, entry, m_source == Snippets)) {
         if (m_quick) emit picked();
         else m_count->setText(tr("已复制"));
@@ -273,9 +427,12 @@ void LibraryPage::copySelected()
 
 void LibraryPage::edit()
 {
-    auto e = m_list->current();
+    auto e = selected();
     if (e.id.isEmpty()) return;
     if (m_source == History) {
+        if (QMessageBox::question(this, tr("存为词条"),
+            tr("词库使用明文保存。请确认这条记录可以存入词库。"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
         e.id.clear();
         e.content = e.preview();
         e.files.clear();
@@ -296,7 +453,8 @@ void LibraryPage::remove()
 
 void LibraryPage::preview()
 {
-    if (m_list->currentRow() >= 0) EntryDialogs::preview(this, m_list->current());
+    const auto e = selected();
+    if (!e.id.isEmpty()) EntryDialogs::preview(this, e);
 }
 
 void LibraryPage::menu(QPoint pos)
@@ -306,6 +464,15 @@ void LibraryPage::menu(QPoint pos)
     m_list->setCurrentRow(row);
     QMenu menu(this);
     menu.addAction(tr("复制"), this, &LibraryPage::copySelected);
+    if (m_source == Snippets && m_list->current().image.isEmpty()) {
+        menu.addAction(tr("按原文复制"), this, [this] {
+            auto entry = m_list->current();
+            entry.literal = true;
+            if (!m_manager->copy(entry, {}, true)) return;
+            if (m_quick) emit picked();
+            else m_count->setText(tr("已复制"));
+        });
+    }
     menu.addAction(tr("查看全文"), this, &LibraryPage::preview);
     if (m_source == Presets) menu.addAction(tr("添加到词库"), this, [this] { merge({m_list->current()}); });
     else {
@@ -319,11 +486,20 @@ void LibraryPage::menu(QPoint pos)
 
 bool LibraryPage::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::FocusOut || event->type() == QEvent::WindowDeactivate)
+        m_enterPending = false;
     if (event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
         const int k = key->key();
+        if (k == Qt::Key_Escape) m_enterPending = false;
+        if (m_source == History && (k == Qt::Key_PageDown || k == Qt::Key_PageUp)) {
+            setPage(m_page + (k == Qt::Key_PageDown ? 1 : -1));
+            return true;
+        }
         if (k == Qt::Key_Return || k == Qt::Key_Enter) {
-            copySelected();
+            if (key->isAutoRepeat()) return true;
+            if (m_searching) m_enterPending = true;
+            else copySelected();
             return true;
         }
         if (m_quick && m_tabs->count() && (k == Qt::Key_Tab || k == Qt::Key_Backtab) && !(key->modifiers() & Qt::ControlModifier)) {

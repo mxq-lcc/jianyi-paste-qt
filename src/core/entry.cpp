@@ -1,6 +1,9 @@
 #include "core/entry.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QIODevice>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QUuid>
@@ -25,7 +28,36 @@ QString Entry::normalizeCategory(const QString &value)
 
 QString Entry::kind() const
 {
+    if (!deferredKind.isEmpty()) return deferredKind;
     return !image.isEmpty() ? "image" : !files.isEmpty() ? "files" : "text";
+}
+
+void Entry::indexHistory()
+{
+    if (!fingerprint.isEmpty()) return;
+    QByteArray source;
+    QDataStream stream(&source, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_5);
+    stream << content << files;
+    bytes = content.size() * 2;
+    for (const auto &file : files) bytes += file.size() * 2;
+    if (!image.isEmpty()) {
+        const auto encoded = QStringView(image).sliced(image.indexOf(',') + 1);
+        bytes += encoded.size() / 4 * 3 - (encoded.endsWith(u"==") ? 2 : encoded.endsWith(u'=') ? 1 : 0);
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(source);
+    if (!image.isEmpty()) hash.addData(QByteArrayView(reinterpret_cast<const char *>(image.utf16()), image.size() * 2));
+    fingerprint = hash.result();
+}
+
+void Entry::releasePayload()
+{
+    if (!deferredKind.isEmpty()) return;
+    deferredKind = kind();
+    content.clear();
+    files.clear();
+    image.clear();
 }
 
 bool Entry::hasData() const
@@ -56,6 +88,7 @@ QJsonObject Entry::json(bool history) const
         obj["content"] = content;
         obj["updatedAt"] = updated;
         obj["copyCount"] = count;
+        if (literal) obj["literal"] = true;
         obj["order"] = order < 0 ? QJsonValue() : QJsonValue(order);
     }
     return obj;
@@ -79,6 +112,7 @@ Entry Entry::read(const QJsonObject &obj, bool history)
             if (!item.toString().isEmpty()) e.files << item.toString();
     } else {
         e.order = qMax(-1, obj["order"].toInt(-1));
+        e.literal = obj["literal"].toBool();
         e.name = obj["name"].toString().trimmed();
         if (e.name.isEmpty()) e.name = e.content.simplified().left(24);
         if (e.name.isEmpty()) e.name = QStringLiteral("图片");

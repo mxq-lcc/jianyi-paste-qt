@@ -11,6 +11,9 @@
 .env
 .env.*
 history.dat
+history.db
+history.db-*
 snippets.json
+*-before-restore.json
 orbit-snippets.json
 settings.json

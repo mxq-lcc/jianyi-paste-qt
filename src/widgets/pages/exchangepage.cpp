@@ -7,6 +7,9 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QProgressDialog>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 
 namespace jy {
 
@@ -30,6 +33,8 @@ ExchangePage::ExchangePage(OrbitManager *manager) : m_manager(manager)
     auto *xlsx = ui::button(tr("导出 Excel"));
     actions->addWidget(json);
     actions->addWidget(xlsx);
+    auto *recover = ui::button(tr("恢复 JSON 备份"));
+    actions->addWidget(recover);
     actions->addStretch();
     backup->addLayout(actions);
     auto *folder = ui::panel(body, tr("词库目录"));
@@ -55,7 +60,8 @@ ExchangePage::ExchangePage(OrbitManager *manager) : m_manager(manager)
     m_feedback->setWordWrap(true);
     body->addWidget(m_feedback);
     body->addStretch();
-    connect(choose, &QPushButton::clicked, this, &ExchangePage::importEntries);
+    connect(choose, &QPushButton::clicked, this, [this] { importEntries(); });
+    connect(recover, &QPushButton::clicked, this, [this] { importEntries(true); });
     connect(json, &QPushButton::clicked, this, [this] { exportEntries(false); });
     connect(xlsx, &QPushButton::clicked, this, [this] { exportEntries(true); });
     connect(browse, &QPushButton::clicked, this, [manager] {
@@ -81,21 +87,58 @@ ExchangePage::ExchangePage(OrbitManager *manager) : m_manager(manager)
     connect(restore, &QPushButton::clicked, this, [select] { select({}); });
 }
 
-void ExchangePage::importEntries()
+void ExchangePage::importEntries(bool restore)
 {
-    const auto file = QFileDialog::getOpenFileName(this, tr("选择导入文件"), {},
-        tr("词条 (*.json *.xlsx *.csv *.yml *.yaml)"));
+    const auto file = QFileDialog::getOpenFileName(this, restore ? tr("恢复 JSON 备份") : tr("选择导入文件"), {},
+        restore ? tr("词条 (*.json)") : tr("词条 (*.json *.xlsx *.csv *.yml *.yaml)"));
     if (file.isEmpty()) return;
-    QString error;
-    const auto entries = ExchangeService::importFile(file, error);
-    if (!error.isEmpty()) {
-        m_feedback->setText(error);
-        return;
-    }
-    if (QMessageBox::question(this, tr("合并词条"), tr("已识别 %1 条内容。确认追加到当前词库？").arg(entries.size()))
-        != QMessageBox::Yes) return;
-    const int added = m_manager->merge(entries);
-    if (added >= 0) m_feedback->setText(tr("成功导入 %1 条，跳过重复 %2 条。").arg(added).arg(entries.size() - added));
+    const auto target = m_manager->library.file();
+    auto *progress = new QProgressDialog(tr("正在读取词条…"), tr("取消"), 0, 0, this);
+    progress->setWindowModality(Qt::ApplicationModal);
+    progress->setMinimumDuration(0);
+    progress->show();
+    struct Result { Entries entries; QString error; QList<int> skipped; };
+    auto *watcher = new QFutureWatcher<Result>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, progress, restore, target] {
+        const bool cancel = progress->wasCanceled();
+        progress->hide();
+        progress->deleteLater();
+        watcher->deleteLater();
+        if (cancel || target != m_manager->library.file()) return;
+        auto [entries, error, skipped] = watcher->result();
+        if (!error.isEmpty()) {
+            m_feedback->setText(error);
+            return;
+        }
+        if (restore) {
+            if (QMessageBox::question(this, tr("恢复 JSON 备份"),
+                tr("将当前 %1 条词库备份到词库目录，再替换为备份中的 %2 条。继续吗？")
+                    .arg(m_manager->library.items().size()).arg(entries.size()),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+            QString backup;
+            if (target != m_manager->library.file()) return;
+            m_feedback->setText(m_manager->library.restore(entries, backup, error)
+                ? tr("已恢复，原词库备份在 %1").arg(QDir::toNativeSeparators(backup)) : error);
+            return;
+        }
+        auto prompt = tr("已识别 %1 条内容。确认追加到当前词库？").arg(entries.size());
+        if (!skipped.isEmpty()) {
+            QStringList rows;
+            for (const int row : skipped.mid(0, 5)) rows.append(QString::number(row));
+            if (skipped.size() > 5) rows.append("…");
+            prompt = tr("有 %1 条图片损坏（序号 %2）。是否跳过这些词条，仅合并其余 %3 条？")
+                .arg(skipped.size()).arg(rows.join(", ")).arg(entries.size());
+        }
+        if (QMessageBox::question(this, tr("合并词条"), prompt, QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+            != QMessageBox::Yes || target != m_manager->library.file()) return;
+        const int added = m_manager->merge(entries);
+        if (added >= 0) m_feedback->setText(tr("成功导入 %1 条，跳过重复 %2 条。").arg(added).arg(entries.size() - added));
+    });
+    watcher->setFuture(QtConcurrent::run([file, restore] {
+        Result result;
+        result.entries = ExchangeService::importFile(file, result.error, restore, &result.skipped);
+        return result;
+    }));
 }
 
 void ExchangePage::exportEntries(bool excel)

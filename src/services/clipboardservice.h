@@ -18,6 +18,13 @@ public:
     quint32 sequence() const { return m_sequence; }
     void start();
     const Entries &items() const { return m_items; }
+    QString database() const { return m_writer.file(); }
+    bool resolve(Entry &entry, QString &error) const;
+    bool cleanup(QString &error);
+    qint64 usage() const;
+    void pause(int minutes);
+    bool paused() const { return m_pause.isActive() || m_blocked; }
+    static Entries retained(Entries items, const QJsonObject &prefs);
     bool remove(const QString &id, QString &error);
     bool pin(const QString &id, QString &error);
     bool clear(QString &error);
@@ -29,13 +36,17 @@ public:
 
 signals:
     void changed();
+    void pauseChanged(bool paused);
+    void saved();
     void failed(const QString &error);
 
 private:
+    void releaseSaved();
     bool commit(Entries next, QString &error);
     ConfigManager *m_config;
     Entries m_items;
     SnapshotWriter m_writer;
+    QTimer m_expiry, m_pause;
     quint32 m_sequence = 0, m_lastSeen = 0;
     bool m_blocked = false, m_listening = false;
 };

@@ -39,8 +39,13 @@ try {
     if ($LASTEXITCODE) { throw 'CMake 配置失败。' }
     cmake --build $build --parallel $Parallel
     if ($LASTEXITCODE) { throw '编译失败。' }
-    ctest --test-dir $build --output-on-failure
+    $summary = Join-Path $build 'test-summary.xml'
+    ctest --test-dir $build --output-on-failure --output-junit $summary
     if ($LASTEXITCODE) { throw '测试未通过。' }
+    $report = [xml](Get-Content -LiteralPath $summary -Raw -Encoding utf8)
+    foreach ($test in $report.SelectNodes('//testcase[skipped]')) {
+        Write-Warning "跳过测试 $($test.name)，该项未验证。"
+    }
 
     $version = (Select-String -LiteralPath (Join-Path $build 'CMakeCache.txt') -Pattern '^CMAKE_PROJECT_VERSION:STATIC=(.+)$').Matches.Groups[1].Value
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw '没有找到版本号。' }
@@ -50,6 +55,16 @@ try {
     Copy-Item -LiteralPath (Join-Path $build 'bin\JianYiOrbitPaste.exe') -Destination $exe
     & (Join-Path $qt 'bin\windeployqt.exe') --release --no-compiler-runtime --no-translations --no-system-d3d-compiler --no-opengl-sw $exe
     if ($LASTEXITCODE) { throw '部署 Qt 运行库失败。' }
+    foreach ($component in 'Qt6Sql.dll', 'sqldrivers\qsqlite.dll') {
+        if (-not (Test-Path -LiteralPath (Join-Path $package $component) -PathType Leaf)) {
+            throw "便携包缺少 SQLite 组件 $component"
+        }
+    }
+    # 仅随包分发本地 SQLite 驱动。
+    foreach ($driver in 'qsqlodbc.dll', 'qsqlpsql.dll') {
+        $path = Join-Path $package "sqldrivers\$driver"
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
+    }
     $runtime = Join-Path $env:VCToolsRedistDir 'x64\Microsoft.VC143.CRT'
     foreach ($dll in Get-ChildItem -LiteralPath $runtime -Filter '*.dll') {
         Copy-Item -LiteralPath $dll.FullName -Destination $package

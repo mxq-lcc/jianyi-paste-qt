@@ -1,4 +1,5 @@
 #include "widgets/ballwindow.h"
+#include "widgets/workarea.h"
 #include "managers/orbitmanager.h"
 
 #include <QApplication>
@@ -28,24 +29,44 @@ BallWindow::BallWindow(OrbitManager *manager)
         if (keys.contains("ballSize") || keys.contains("opacity") || keys.contains("skin")
             || keys.contains("customIcon") || keys.contains("showBall")) refresh();
     });
+    auto watch = [this](QScreen *s) {
+        connect(s, &QScreen::availableGeometryChanged, this, [this] { fitPosition(); });
+    };
+    for (auto *s : QApplication::screens()) watch(s);
+    connect(qApp, &QGuiApplication::screenAdded, this, watch);
+    connect(qApp, &QGuiApplication::screenRemoved, this, [this] { fitPosition(); });
     refresh();
     const auto x = manager->config.get("ballX"), y = manager->config.get("ballY");
     const QPoint saved(x.toInt(), y.toInt());
-    if (x.isDouble() && y.isDouble() && QApplication::screenAt(saved + rect().center())) move(saved);
-    else resetPosition();
+    if (x.isDouble() && y.isDouble()) {
+        move(saved);
+        fitPosition();
+    } else resetPosition();
+}
+
+void BallWindow::fitPosition(QScreen *target)
+{
+    if (!target) target = QApplication::screenAt(geometry().center());
+    if (!target) return resetPosition();
+    move(ui::boundedPosition(target->availableGeometry(), size(), pos()));
 }
 
 void BallWindow::resetPosition()
 {
-    const auto screen = QApplication::primaryScreen()->availableGeometry();
-    move(screen.right() - width() - 30, screen.center().y() - height() / 2);
+    const auto *primary = QApplication::primaryScreen();
+    if (!primary) return;
+    const auto area = primary->availableGeometry();
+    const QPoint home(area.right() - width() - 30, area.center().y() - height() / 2);
+    move(ui::boundedPosition(area, size(), home));
 }
 
 void BallWindow::refresh()
 {
     const auto &config = m_manager->config;
     const int size = qBound(32, config.get("ballSize").toInt(56), 128);
+    auto *previous = QApplication::screenAt(geometry().center());
     setFixedSize(size, size);
+    fitPosition(previous);
     setWindowOpacity(qBound(0.3, config.get("opacity").toDouble(0.92), 1.0));
     const int skin = qBound(0, config.get("skin").toInt(), 5);
     m_custom = skin == 5 ? ClipboardService::decode(config.get("customIcon").toString()) : QImage{};
@@ -137,7 +158,7 @@ void BallWindow::mouseReleaseEvent(QMouseEvent *e)
 {
     if (e->button() != Qt::LeftButton || m_pressed < 0) return;
     if (m_dragging) {
-        if (!QApplication::screenAt(geometry().center())) resetPosition();
+        fitPosition(QApplication::screenAt(e->globalPosition().toPoint()));
         m_manager->update({{"ballX", x()}, {"ballY", y()}});
     } else emit openRequested(m_pressed);
     m_pressed = -1;

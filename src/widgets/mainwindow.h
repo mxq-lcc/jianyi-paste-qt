@@ -20,10 +20,14 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *) override;
+    void showEvent(QShowEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     void changeEvent(QEvent *) override;
 
 private:
+    void followScreen(QScreen *screen);
+    void fitWorkArea(const QRect &area);
+    QMetaObject::Connection m_areaChanged;
     FramelessTitleBar *m_title = nullptr;
     QListWidget *m_nav = nullptr;
     QStackedWidget *m_stack;

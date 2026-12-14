@@ -4,6 +4,7 @@
 #include "widgets/ui.h"
 
 #include <QComboBox>
+#include <QCheckBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QLineEdit>
@@ -42,6 +43,9 @@ bool EntryDialogs::edit(QWidget *owner, OrbitManager *manager, Entry entry)
         tokens->addWidget(insert);
     }
     layout->addLayout(tokens);
+    auto *literal = new QCheckBox(tr("按原文复制（不展开模板字段）"));
+    literal->setChecked(entry.literal);
+    layout->addWidget(literal);
     auto *row = new QHBoxLayout;
     auto *file = ui::button(tr("添加图片"));
     auto *thumb = new QLabel;
@@ -81,6 +85,7 @@ bool EntryDialogs::edit(QWidget *owner, OrbitManager *manager, Entry entry)
         entry.name = name->text();
         entry.category = category->currentText();
         entry.content = body->toPlainText();
+        entry.literal = literal->isChecked();
         if (manager->save(entry)) dialog.accept();
     });
     save->setDefault(true);
@@ -92,7 +97,7 @@ bool EntryDialogs::edit(QWidget *owner, OrbitManager *manager, Entry entry)
 
 bool EntryDialogs::copy(QWidget *owner, OrbitManager *manager, Entry entry, bool snippet)
 {
-    const auto fields = snippet && entry.image.isEmpty() ? Template::fields(entry.content) : QStringList{};
+    const auto fields = snippet && !entry.literal && entry.image.isEmpty() ? Template::fields(entry.content) : QStringList{};
     QHash<QString, QString> values;
     if (!fields.isEmpty()) {
         EntryDialogs dialog(owner);
